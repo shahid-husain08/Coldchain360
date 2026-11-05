@@ -1,3 +1,4 @@
+"""Authentication and authorization dependencies for FastAPI endpoints."""
 import uuid
 from typing import Callable, List
 from fastapi import Depends, HTTPException, status
@@ -125,3 +126,4 @@ def require_roles(*allowed_roles: UserRole) -> Callable:
         return current_user
 
     return role_checker
+
