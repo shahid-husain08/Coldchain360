@@ -4,7 +4,7 @@ from decimal import Decimal
 from typing import List, Optional, TYPE_CHECKING
 from sqlalchemy import (
     String, Text, Date, DateTime, Numeric, Enum,
-    ForeignKey, UniqueConstraint, CheckConstraint, Uuid, func
+    ForeignKey, ForeignKeyConstraint, UniqueConstraint, CheckConstraint, Uuid, func
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db.base import Base, TimestampMixin
@@ -34,13 +34,11 @@ class InventoryBatch(Base, TimestampMixin):
     )
     customer_id: Mapped[uuid.UUID] = mapped_column(
         Uuid,
-        ForeignKey("customers.id", ondelete="RESTRICT"),
         nullable=False,
         index=True
     )
     goods_receipt_id: Mapped[Optional[uuid.UUID]] = mapped_column(
         Uuid,
-        ForeignKey("goods_receipts.id", ondelete="SET NULL"),
         nullable=True,
         index=True
     )
@@ -67,17 +65,35 @@ class InventoryBatch(Base, TimestampMixin):
 
     # Relationships
     customer: Mapped["Customer"] = relationship("Customer", back_populates="batches")
-    goods_receipt: Mapped[Optional["GoodsReceipt"]] = relationship("GoodsReceipt", back_populates="batches")
+    goods_receipt: Mapped[Optional["GoodsReceipt"]] = relationship(
+        "GoodsReceipt",
+        back_populates="batches",
+        overlaps="batches,customer"
+    )
     locations: Mapped[List["BatchLocation"]] = relationship(
         "BatchLocation",
         back_populates="batch",
         cascade="all, delete-orphan",
-        passive_deletes=True
+        passive_deletes=True,
+        overlaps="batch_locations,storage_slot"
     )
     stock_movements: Mapped[List["StockMovement"]] = relationship("StockMovement", back_populates="batch")
 
     __table_args__ = (
         UniqueConstraint("organization_id", "batch_number", name="uq_batches_org_batch_number"),
+        UniqueConstraint("organization_id", "id", name="uq_inventory_batches_org_id"),
+        ForeignKeyConstraint(
+            ["organization_id", "customer_id"],
+            ["customers.organization_id", "customers.id"],
+            ondelete="RESTRICT",
+            name="fk_inventory_batches_org_customer"
+        ),
+        ForeignKeyConstraint(
+            ["organization_id", "goods_receipt_id"],
+            ["goods_receipts.organization_id", "goods_receipts.id"],
+            ondelete="RESTRICT",
+            name="fk_inventory_batches_org_receipt"
+        ),
         CheckConstraint("current_quantity >= 0", name="current_quantity_positive"),
         CheckConstraint("original_quantity > 0", name="original_quantity_positive"),
     )
@@ -102,13 +118,11 @@ class BatchLocation(Base, TimestampMixin):
     )
     batch_id: Mapped[uuid.UUID] = mapped_column(
         Uuid,
-        ForeignKey("inventory_batches.id", ondelete="RESTRICT"),
         nullable=False,
         index=True
     )
     storage_slot_id: Mapped[uuid.UUID] = mapped_column(
         Uuid,
-        ForeignKey("storage_slots.id", ondelete="RESTRICT"),
         nullable=False,
         index=True
     )
@@ -120,11 +134,31 @@ class BatchLocation(Base, TimestampMixin):
     )
 
     # Relationships
-    batch: Mapped["InventoryBatch"] = relationship("InventoryBatch", back_populates="locations")
-    storage_slot: Mapped["StorageSlot"] = relationship("StorageSlot", back_populates="batch_locations")
+    batch: Mapped["InventoryBatch"] = relationship(
+        "InventoryBatch",
+        back_populates="locations",
+        overlaps="batch_locations,storage_slot"
+    )
+    storage_slot: Mapped["StorageSlot"] = relationship(
+        "StorageSlot",
+        back_populates="batch_locations",
+        overlaps="batch,locations"
+    )
 
     __table_args__ = (
         UniqueConstraint("batch_id", "storage_slot_id", name="uq_batch_locations_batch_slot"),
+        ForeignKeyConstraint(
+            ["organization_id", "batch_id"],
+            ["inventory_batches.organization_id", "inventory_batches.id"],
+            ondelete="RESTRICT",
+            name="fk_batch_locations_org_batch"
+        ),
+        ForeignKeyConstraint(
+            ["organization_id", "storage_slot_id"],
+            ["storage_slots.organization_id", "storage_slots.id"],
+            ondelete="RESTRICT",
+            name="fk_batch_locations_org_slot"
+        ),
         CheckConstraint("current_quantity >= 0", name="quantity_positive"),
     )
 
@@ -148,7 +182,6 @@ class StockMovement(Base):
     )
     batch_id: Mapped[uuid.UUID] = mapped_column(
         Uuid,
-        ForeignKey("inventory_batches.id", ondelete="RESTRICT"),
         nullable=False,
         index=True
     )
@@ -165,13 +198,11 @@ class StockMovement(Base):
     )
     source_slot_id: Mapped[Optional[uuid.UUID]] = mapped_column(
         Uuid,
-        ForeignKey("storage_slots.id", ondelete="RESTRICT"),
         nullable=True,
         index=True
     )
     destination_slot_id: Mapped[Optional[uuid.UUID]] = mapped_column(
         Uuid,
-        ForeignKey("storage_slots.id", ondelete="RESTRICT"),
         nullable=True,
         index=True
     )
@@ -179,7 +210,6 @@ class StockMovement(Base):
     reference_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid, nullable=True)
     performed_by_user_id: Mapped[Optional[uuid.UUID]] = mapped_column(
         Uuid,
-        ForeignKey("users.id", ondelete="RESTRICT"),
         nullable=True,
         index=True
     )
@@ -195,15 +225,48 @@ class StockMovement(Base):
     batch: Mapped["InventoryBatch"] = relationship("InventoryBatch", back_populates="stock_movements")
     source_slot: Mapped[Optional["StorageSlot"]] = relationship(
         "StorageSlot",
-        foreign_keys=[source_slot_id]
+        foreign_keys=[organization_id, source_slot_id],
+        primaryjoin="and_(StockMovement.organization_id == StorageSlot.organization_id, StockMovement.source_slot_id == StorageSlot.id)",
+        overlaps="batch,stock_movements"
     )
     destination_slot: Mapped[Optional["StorageSlot"]] = relationship(
         "StorageSlot",
-        foreign_keys=[destination_slot_id]
+        foreign_keys=[organization_id, destination_slot_id],
+        primaryjoin="and_(StockMovement.organization_id == StorageSlot.organization_id, StockMovement.destination_slot_id == StorageSlot.id)",
+        overlaps="batch,source_slot,stock_movements"
     )
-    performed_by_user: Mapped[Optional["User"]] = relationship("User")
+    performed_by_user: Mapped[Optional["User"]] = relationship(
+        "User",
+        foreign_keys=[organization_id, performed_by_user_id],
+        primaryjoin="and_(StockMovement.organization_id == User.organization_id, StockMovement.performed_by_user_id == User.id)",
+        overlaps="batch,destination_slot,source_slot,stock_movements"
+    )
 
     __table_args__ = (
+        ForeignKeyConstraint(
+            ["organization_id", "batch_id"],
+            ["inventory_batches.organization_id", "inventory_batches.id"],
+            ondelete="RESTRICT",
+            name="fk_stock_movements_org_batch"
+        ),
+        ForeignKeyConstraint(
+            ["organization_id", "source_slot_id"],
+            ["storage_slots.organization_id", "storage_slots.id"],
+            ondelete="RESTRICT",
+            name="fk_stock_movements_org_source_slot"
+        ),
+        ForeignKeyConstraint(
+            ["organization_id", "destination_slot_id"],
+            ["storage_slots.organization_id", "storage_slots.id"],
+            ondelete="RESTRICT",
+            name="fk_stock_movements_org_dest_slot"
+        ),
+        ForeignKeyConstraint(
+            ["organization_id", "performed_by_user_id"],
+            ["users.organization_id", "users.id"],
+            ondelete="RESTRICT",
+            name="fk_stock_movements_org_user"
+        ),
         CheckConstraint("quantity > 0", name="quantity_positive"),
         CheckConstraint(
             "(movement_type != 'TRANSFER') OR (source_slot_id IS NOT NULL AND destination_slot_id IS NOT NULL)",

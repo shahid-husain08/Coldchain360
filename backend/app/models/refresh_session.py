@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime, timezone
 from typing import Optional, TYPE_CHECKING
-from sqlalchemy import String, DateTime, ForeignKey, Uuid, func
+from sqlalchemy import String, DateTime, ForeignKey, ForeignKeyConstraint, Uuid, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db.base import Base
 
@@ -26,7 +26,6 @@ class RefreshSession(Base):
     )
     user_id: Mapped[uuid.UUID] = mapped_column(
         Uuid,
-        ForeignKey("users.id", ondelete="CASCADE"),
         nullable=False,
         index=True
     )
@@ -44,7 +43,16 @@ class RefreshSession(Base):
 
     # Relationships
     user: Mapped["User"] = relationship("User", back_populates="refresh_sessions")
-    organization: Mapped["Organization"] = relationship("Organization")
+    organization: Mapped["Organization"] = relationship("Organization", overlaps="refresh_sessions,user")
+
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["organization_id", "user_id"],
+            ["users.organization_id", "users.id"],
+            ondelete="CASCADE",
+            name="fk_refresh_sessions_org_user"
+        ),
+    )
 
     @property
     def is_active(self) -> bool:

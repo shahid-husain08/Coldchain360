@@ -126,7 +126,7 @@ async def refresh_token(
 
     token_hash = security.hash_token(raw_token)
 
-    # Query refresh session with user and organization
+    # Query refresh session with user and organization with row-level lock for atomic rotation
     query = (
         select(RefreshSession)
         .options(
@@ -134,6 +134,7 @@ async def refresh_token(
             selectinload(RefreshSession.organization)
         )
         .where(RefreshSession.token_hash == token_hash)
+        .with_for_update(of=RefreshSession)
     )
     res = await db.execute(query)
     session = res.scalar_one_or_none()

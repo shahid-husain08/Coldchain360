@@ -1,7 +1,7 @@
 import uuid
 from decimal import Decimal
 from typing import List, Optional, TYPE_CHECKING
-from sqlalchemy import String, Boolean, Text, Integer, Numeric, Enum, ForeignKey, UniqueConstraint, CheckConstraint, Uuid
+from sqlalchemy import String, Boolean, Text, Integer, Numeric, Enum, ForeignKey, ForeignKeyConstraint, UniqueConstraint, CheckConstraint, Uuid
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db.base import Base, TimestampMixin
 from app.models.enums import CapacityUnit, SlotStatus
@@ -38,6 +38,7 @@ class Warehouse(Base, TimestampMixin):
 
     __table_args__ = (
         UniqueConstraint("organization_id", "code", name="uq_warehouses_org_code"),
+        UniqueConstraint("organization_id", "id", name="uq_warehouses_org_id"),
     )
 
     def __repr__(self) -> str:
@@ -57,7 +58,6 @@ class Chamber(Base, TimestampMixin):
     )
     warehouse_id: Mapped[uuid.UUID] = mapped_column(
         Uuid,
-        ForeignKey("warehouses.id", ondelete="RESTRICT"),
         nullable=False,
         index=True
     )
@@ -82,6 +82,13 @@ class Chamber(Base, TimestampMixin):
 
     __table_args__ = (
         UniqueConstraint("warehouse_id", "code", name="uq_chambers_warehouse_code"),
+        UniqueConstraint("organization_id", "id", name="uq_chambers_org_id"),
+        ForeignKeyConstraint(
+            ["organization_id", "warehouse_id"],
+            ["warehouses.organization_id", "warehouses.id"],
+            ondelete="RESTRICT",
+            name="fk_chambers_org_warehouse"
+        ),
         CheckConstraint("capacity >= 0", name="capacity_positive"),
     )
 
@@ -102,7 +109,6 @@ class Floor(Base, TimestampMixin):
     )
     chamber_id: Mapped[uuid.UUID] = mapped_column(
         Uuid,
-        ForeignKey("chambers.id", ondelete="RESTRICT"),
         nullable=False,
         index=True
     )
@@ -126,6 +132,13 @@ class Floor(Base, TimestampMixin):
 
     __table_args__ = (
         UniqueConstraint("chamber_id", "floor_number", name="uq_floors_chamber_floor_num"),
+        UniqueConstraint("organization_id", "id", name="uq_floors_org_id"),
+        ForeignKeyConstraint(
+            ["organization_id", "chamber_id"],
+            ["chambers.organization_id", "chambers.id"],
+            ondelete="RESTRICT",
+            name="fk_floors_org_chamber"
+        ),
         CheckConstraint("capacity >= 0", name="capacity_positive"),
     )
 
@@ -146,7 +159,6 @@ class StorageSlot(Base, TimestampMixin):
     )
     floor_id: Mapped[uuid.UUID] = mapped_column(
         Uuid,
-        ForeignKey("floors.id", ondelete="RESTRICT"),
         nullable=False,
         index=True
     )
@@ -174,6 +186,13 @@ class StorageSlot(Base, TimestampMixin):
 
     __table_args__ = (
         UniqueConstraint("floor_id", "code", name="uq_storage_slots_floor_code"),
+        UniqueConstraint("organization_id", "id", name="uq_storage_slots_org_id"),
+        ForeignKeyConstraint(
+            ["organization_id", "floor_id"],
+            ["floors.organization_id", "floors.id"],
+            ondelete="RESTRICT",
+            name="fk_storage_slots_org_floor"
+        ),
         CheckConstraint("capacity >= 0", name="capacity_positive"),
     )
 

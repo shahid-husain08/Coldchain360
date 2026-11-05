@@ -281,3 +281,49 @@ async def test_deactivated_user_blocks_access(
     )
     assert res.status_code == 403
     assert "User account is deactivated" in res.json()["detail"]
+
+
+@pytest.mark.asyncio
+async def test_cross_tenant_database_foreign_key_reference_rejected(test_db: AsyncSession):
+    """
+    Verify that composite foreign keys physically prevent cross-organization
+    entity relationships at the database level (Engine level constraint enforcement).
+    """
+    from sqlalchemy.exc import IntegrityError
+    from sqlalchemy import text
+
+    # Ensure foreign keys are enforced
+    try:
+        await test_db.execute(text("PRAGMA foreign_keys = ON;"))
+    except Exception:
+        pass
+
+    org_a = models.Organization(name="Org Alpha FK", code="ALPHAFK", status=models.OrganizationStatus.ACTIVE)
+    org_b = models.Organization(name="Org Beta FK", code="BETAFK", status=models.OrganizationStatus.ACTIVE)
+    test_db.add_all([org_a, org_b])
+    await test_db.flush()
+
+    # Create warehouse in Org Alpha
+    wh_a = models.Warehouse(
+        organization_id=org_a.id,
+        name="Warehouse Alpha",
+        code="WH-A",
+    )
+    test_db.add(wh_a)
+    await test_db.commit()
+
+    # Attempt to insert a chamber belonging to Org Beta that references Warehouse Alpha
+    bad_chamber = models.Chamber(
+        organization_id=org_b.id,  # Belongs to Org Beta
+        warehouse_id=wh_a.id,       # But references Warehouse belonging to Org Alpha!
+        name="Illegal Cross-Tenant Chamber",
+        code="CH-ILLEGAL",
+        capacity=5000,
+        capacity_unit=models.CapacityUnit.BAGS,
+    )
+    test_db.add(bad_chamber)
+
+    with pytest.raises(IntegrityError):
+        await test_db.commit()
+
+    await test_db.rollback()

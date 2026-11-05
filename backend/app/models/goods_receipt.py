@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from decimal import Decimal
 from typing import List, Optional, TYPE_CHECKING
-from sqlalchemy import String, Numeric, Enum, DateTime, ForeignKey, UniqueConstraint, CheckConstraint, Uuid
+from sqlalchemy import String, Numeric, Enum, DateTime, ForeignKey, ForeignKeyConstraint, UniqueConstraint, CheckConstraint, Uuid
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db.base import Base, TimestampMixin
 from app.models.enums import CapacityUnit, GoodsReceiptStatus
@@ -30,19 +30,16 @@ class GoodsReceipt(Base, TimestampMixin):
     )
     customer_id: Mapped[uuid.UUID] = mapped_column(
         Uuid,
-        ForeignKey("customers.id", ondelete="RESTRICT"),
         nullable=False,
         index=True
     )
     booking_id: Mapped[Optional[uuid.UUID]] = mapped_column(
         Uuid,
-        ForeignKey("bookings.id", ondelete="SET NULL"),
         nullable=True,
         index=True
     )
     created_by_user_id: Mapped[uuid.UUID] = mapped_column(
         Uuid,
-        ForeignKey("users.id", ondelete="RESTRICT"),
         nullable=False,
         index=True
     )
@@ -64,19 +61,38 @@ class GoodsReceipt(Base, TimestampMixin):
     received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
     # Relationships
-    customer: Mapped["Customer"] = relationship("Customer", back_populates="goods_receipts")
-    booking: Mapped[Optional["Booking"]] = relationship("Booking", back_populates="goods_receipts")
-    created_by_user: Mapped["User"] = relationship("User")
+    customer: Mapped["Customer"] = relationship("Customer", back_populates="goods_receipts", overlaps="goods_receipts,booking")
+    booking: Mapped[Optional["Booking"]] = relationship("Booking", back_populates="goods_receipts", overlaps="goods_receipts,customer")
+    created_by_user: Mapped["User"] = relationship("User", overlaps="booking,customer,goods_receipts")
     lines: Mapped[List["GoodsReceiptLine"]] = relationship(
         "GoodsReceiptLine",
         back_populates="goods_receipt",
         cascade="all, delete-orphan",
         passive_deletes=True
     )
-    batches: Mapped[List["InventoryBatch"]] = relationship("InventoryBatch", back_populates="goods_receipt")
+    batches: Mapped[List["InventoryBatch"]] = relationship("InventoryBatch", back_populates="goods_receipt", overlaps="batches,customer")
 
     __table_args__ = (
         UniqueConstraint("organization_id", "grn_number", name="uq_goods_receipts_org_grn"),
+        UniqueConstraint("organization_id", "id", name="uq_goods_receipts_org_id"),
+        ForeignKeyConstraint(
+            ["organization_id", "customer_id"],
+            ["customers.organization_id", "customers.id"],
+            ondelete="RESTRICT",
+            name="fk_goods_receipts_org_customer"
+        ),
+        ForeignKeyConstraint(
+            ["organization_id", "booking_id"],
+            ["bookings.organization_id", "bookings.id"],
+            ondelete="SET NULL",
+            name="fk_goods_receipts_org_booking"
+        ),
+        ForeignKeyConstraint(
+            ["organization_id", "created_by_user_id"],
+            ["users.organization_id", "users.id"],
+            ondelete="RESTRICT",
+            name="fk_goods_receipts_org_user"
+        ),
         CheckConstraint("gross_weight >= tare_weight", name="gross_tare"),
         CheckConstraint("net_weight >= 0", name="net_weight_positive"),
     )

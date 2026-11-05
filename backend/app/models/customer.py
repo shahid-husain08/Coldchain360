@@ -1,6 +1,6 @@
 import uuid
 from typing import List, Optional, TYPE_CHECKING
-from sqlalchemy import String, Text, Enum, ForeignKey, Index, Uuid
+from sqlalchemy import String, Text, Enum, ForeignKey, Index, UniqueConstraint, Uuid
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db.base import Base, TimestampMixin
 from app.models.enums import CustomerStatus
@@ -41,6 +41,7 @@ class Customer(Base, TimestampMixin):
     batches: Mapped[List["InventoryBatch"]] = relationship("InventoryBatch", back_populates="customer")
 
     __table_args__ = (
+        UniqueConstraint("organization_id", "id", name="uq_customers_org_id"),
         Index("ix_customers_org_name", "organization_id", "name"),
         Index("ix_customers_org_phone", "organization_id", "phone"),
     )

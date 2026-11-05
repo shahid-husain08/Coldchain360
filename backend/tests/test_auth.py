@@ -259,6 +259,80 @@ async def test_refresh_token_rotation_and_reuse_detection(async_client: AsyncCli
 
 
 @pytest.mark.asyncio
+async def test_concurrent_refresh_requests_cannot_both_succeed(test_db: AsyncSession):
+    """
+    Verify that when two refresh requests with the same token execute simultaneously,
+    atomic row-level locking ensures that both requests CANNOT succeed.
+    At most one succeeds; the other is rejected as rotated or reuse.
+    """
+    import asyncio
+    from httpx import AsyncClient, ASGITransport
+    from sqlalchemy import select
+    from app.main import app
+    from app.db.session import get_db, AsyncSessionLocal
+
+    # Connect to the live database for true multi-connection concurrency
+    async def override_get_db():
+        async with AsyncSessionLocal() as session:
+            try:
+                yield session
+                await session.commit()
+            except Exception:
+                await session.rollback()
+                raise
+
+    app.dependency_overrides[get_db] = override_get_db
+
+    unique_id = uuid.uuid4().hex[:8]
+    org_code = f"RC_{unique_id}"
+    user_email = f"racer_{unique_id}@race.com"
+
+    async with AsyncSessionLocal() as session:
+        org = models.Organization(name=f"Race Org {unique_id}", code=org_code, status=models.OrganizationStatus.ACTIVE)
+        session.add(org)
+        await session.flush()
+
+        user = models.User(
+            organization_id=org.id,
+            email=user_email,
+            password_hash=security.hash_password("Password123!"),
+            full_name=f"Racer {unique_id}",
+            role=models.UserRole.STAFF,
+        )
+        session.add(user)
+        await session.commit()
+
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://testserver") as client:
+        # 1. Login to obtain initial refresh token
+        login_res = await client.post(
+            "/api/v1/auth/login",
+            json={"email": user_email, "password": "Password123!", "organization_code": org_code}
+        )
+        assert login_res.status_code == 200
+        raw_token = login_res.cookies.get(settings.REFRESH_COOKIE_NAME)
+        assert raw_token is not None
+
+        # 2. Fire two concurrent refresh requests using the exact same token
+        async with AsyncClient(transport=transport, base_url="http://testserver") as client1, \
+                   AsyncClient(transport=transport, base_url="http://testserver") as client2:
+            client1.cookies.set(settings.REFRESH_COOKIE_NAME, raw_token)
+            client2.cookies.set(settings.REFRESH_COOKIE_NAME, raw_token)
+
+            res1, res2 = await asyncio.gather(
+                client1.post("/api/v1/auth/refresh"),
+                client2.post("/api/v1/auth/refresh")
+            )
+
+            statuses = [res1.status_code, res2.status_code]
+            # Both requests CANNOT succeed (row-level lock ensures atomic rotation and reuse detection)
+            assert statuses.count(200) <= 1, f"Concurrency violation: both succeeded ({statuses})"
+            assert 401 in statuses, f"Expected at least one rejection, got {statuses}"
+
+    app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
 async def test_logout_revokes_session(async_client: AsyncClient, test_db: AsyncSession):
     org = models.Organization(name="Logout Org", code="ORG-LOG", status=models.OrganizationStatus.ACTIVE)
     test_db.add(org)

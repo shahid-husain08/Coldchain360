@@ -2,7 +2,7 @@ import uuid
 from datetime import date
 from decimal import Decimal
 from typing import List, Optional, TYPE_CHECKING
-from sqlalchemy import String, Text, Date, Numeric, Enum, ForeignKey, UniqueConstraint, CheckConstraint, Uuid
+from sqlalchemy import String, Text, Date, Numeric, Enum, ForeignKey, ForeignKeyConstraint, UniqueConstraint, CheckConstraint, Uuid
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db.base import Base, TimestampMixin
 from app.models.enums import BookingStatus, CapacityUnit
@@ -30,13 +30,11 @@ class Booking(Base, TimestampMixin):
     )
     customer_id: Mapped[uuid.UUID] = mapped_column(
         Uuid,
-        ForeignKey("customers.id", ondelete="RESTRICT"),
         nullable=False,
         index=True
     )
     preferred_slot_id: Mapped[Optional[uuid.UUID]] = mapped_column(
         Uuid,
-        ForeignKey("storage_slots.id", ondelete="SET NULL"),
         nullable=True,
         index=True
     )
@@ -62,11 +60,28 @@ class Booking(Base, TimestampMixin):
 
     # Relationships
     customer: Mapped["Customer"] = relationship("Customer", back_populates="bookings")
-    preferred_slot: Mapped[Optional["StorageSlot"]] = relationship("StorageSlot")
-    goods_receipts: Mapped[List["GoodsReceipt"]] = relationship("GoodsReceipt", back_populates="booking")
+    preferred_slot: Mapped[Optional["StorageSlot"]] = relationship("StorageSlot", overlaps="bookings,customer")
+    goods_receipts: Mapped[List["GoodsReceipt"]] = relationship(
+        "GoodsReceipt",
+        back_populates="booking",
+        overlaps="goods_receipts,customer"
+    )
 
     __table_args__ = (
         UniqueConstraint("organization_id", "booking_number", name="uq_bookings_org_number"),
+        UniqueConstraint("organization_id", "id", name="uq_bookings_org_id"),
+        ForeignKeyConstraint(
+            ["organization_id", "customer_id"],
+            ["customers.organization_id", "customers.id"],
+            ondelete="RESTRICT",
+            name="fk_bookings_org_customer"
+        ),
+        ForeignKeyConstraint(
+            ["organization_id", "preferred_slot_id"],
+            ["storage_slots.organization_id", "storage_slots.id"],
+            ondelete="SET NULL",
+            name="fk_bookings_org_slot"
+        ),
         CheckConstraint("requested_quantity > 0", name="quantity_positive"),
     )
 

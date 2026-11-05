@@ -85,6 +85,7 @@ class User(Base, TimestampMixin):
 
     __table_args__ = (
         UniqueConstraint("organization_id", "email", name="uq_users_organization_email"),
+        UniqueConstraint("organization_id", "id", name="uq_users_org_id"),
     )
 
     def __repr__(self) -> str:
