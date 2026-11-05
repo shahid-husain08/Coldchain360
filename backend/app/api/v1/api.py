@@ -1,7 +1,10 @@
 from fastapi import APIRouter
-from app.api.v1.endpoints import health, auth
+from app.api.v1.endpoints import health, auth, warehouses, chambers, floors, slots
 
 api_router = APIRouter()
 api_router.include_router(health.router, tags=["Health"])
 api_router.include_router(auth.router, prefix="/auth", tags=["Authentication"])
-
+api_router.include_router(warehouses.router, prefix="/warehouses", tags=["Warehouses"])
+api_router.include_router(chambers.router, prefix="/chambers", tags=["Chambers"])
+api_router.include_router(floors.router, prefix="/floors", tags=["Floors"])
+api_router.include_router(slots.router, prefix="/slots", tags=["Storage Slots"])
