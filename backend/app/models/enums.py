@@ -61,9 +61,20 @@ class GoodsReceiptStatus(str, Enum):
 
 class BatchStatus(str, Enum):
     ACTIVE = "ACTIVE"
+    QUARANTINE = "QUARANTINE"
+    DAMAGED = "DAMAGED"
     DEPLETED = "DEPLETED"
-    QUARANTINED = "QUARANTINED"
-    CONDEMNED = "CONDEMNED"
+    # Legacy compatibility aliases
+    QUARANTINED = "QUARANTINE"
+    CONDEMNED = "DAMAGED"
+
+
+class PhysicalCountStatus(str, Enum):
+    DRAFT = "DRAFT"
+    SUBMITTED = "SUBMITTED"
+    APPROVED = "APPROVED"
+    REJECTED = "REJECTED"
+    POSTED = "POSTED"
 
 
 class StockMovementType(str, Enum):

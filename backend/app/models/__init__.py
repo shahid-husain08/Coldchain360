@@ -9,6 +9,7 @@ from app.models.enums import (
     BookingStatus,
     GoodsReceiptStatus,
     BatchStatus,
+    PhysicalCountStatus,
     StockMovementType,
 )
 from app.models.organization import Organization, User
@@ -16,7 +17,13 @@ from app.models.warehouse import Warehouse, Chamber, Floor, StorageSlot
 from app.models.customer import Customer
 from app.models.booking import Booking, BookingAllocation
 from app.models.goods_receipt import GoodsReceipt, GoodsReceiptLine
-from app.models.inventory import InventoryBatch, BatchLocation, StockMovement
+from app.models.inventory import (
+    InventoryBatch,
+    BatchLocation,
+    StockMovement,
+    InventoryBatchStatusLog,
+    PhysicalStockCount,
+)
 from app.models.refresh_session import RefreshSession
 
 __all__ = [
@@ -31,6 +38,7 @@ __all__ = [
     "BookingStatus",
     "GoodsReceiptStatus",
     "BatchStatus",
+    "PhysicalCountStatus",
     "StockMovementType",
     "Organization",
     "User",
@@ -46,5 +54,7 @@ __all__ = [
     "InventoryBatch",
     "BatchLocation",
     "StockMovement",
+    "InventoryBatchStatusLog",
+    "PhysicalStockCount",
     "RefreshSession",
 ]
