@@ -53,8 +53,10 @@ class BookingStatus(str, Enum):
 
 class GoodsReceiptStatus(str, Enum):
     DRAFT = "DRAFT"
-    RECEIVED = "RECEIVED"
+    APPROVED = "APPROVED"
+    REJECTED = "REJECTED"
     CANCELLED = "CANCELLED"
+    RECEIVED = "RECEIVED"  # Legacy compatibility alias for APPROVED
 
 
 class BatchStatus(str, Enum):

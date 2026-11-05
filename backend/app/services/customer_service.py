@@ -192,12 +192,15 @@ async def check_active_customer_commitments(
     customer_name: str,
 ) -> None:
     """Verify that no active bookings or active stored inventory exist before deactivation."""
-    # 1. Check active bookings
+    # 1. Check active unexpired bookings
+    from datetime import datetime, timezone
+    now_utc = datetime.now(timezone.utc)
     active_bookings_count = (await db.execute(
         select(func.count()).select_from(Booking).where(
             Booking.customer_id == customer_id,
             Booking.organization_id == org_id,
-            Booking.status.in_(ACTIVE_BOOKING_STATUSES)
+            Booking.status.in_(ACTIVE_BOOKING_STATUSES),
+            or_(Booking.expires_at.is_(None), Booking.expires_at > now_utc),
         )
     )).scalar_one()
     if active_bookings_count > 0:

@@ -87,14 +87,27 @@ async def calculate_slot_available_capacity(
 
     # 2. Active Reservations
     now_utc = datetime.now(timezone.utc)
+    from sqlalchemy import case
+    remaining_alloc_expr = case(
+        (
+            BookingAllocation.reserved_quantity > BookingAllocation.received_quantity,
+            BookingAllocation.reserved_quantity - BookingAllocation.received_quantity
+        ),
+        else_=Decimal("0.00")
+    )
     res_query = (
-        select(func.coalesce(func.sum(BookingAllocation.reserved_quantity), Decimal("0")))
+        select(
+            func.coalesce(
+                func.sum(remaining_alloc_expr),
+                Decimal("0.00")
+            )
+        )
         .join(Booking, Booking.id == BookingAllocation.booking_id)
         .where(
             BookingAllocation.storage_slot_id == slot.id,
             BookingAllocation.organization_id == org_id,
-            Booking.status.in_([BookingStatus.PENDING, BookingStatus.CONFIRMED]),
-            or_(Booking.expires_at.is_(None), Booking.expires_at > now_utc),
+            Booking.status.in_([BookingStatus.PENDING, BookingStatus.CONFIRMED, BookingStatus.PARTIALLY_RECEIVED]),
+            Booking.expires_at > now_utc,
         )
     )
     if exclude_booking_id:
@@ -257,10 +270,17 @@ async def create_booking(
     # 6. Generate Booking Number and Persist
     booking_number = await generate_booking_number(db, org_id)
 
-    # Normalize expires_at to UTC if provided
+    # Normalize expires_at to UTC if provided, or default to expected_arrival_date 23:59:59 + 24h
     expires_at = payload.expires_at
-    if expires_at is not None and expires_at.tzinfo is None:
-        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    if expires_at is not None:
+        if expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=timezone.utc)
+    else:
+        from datetime import time, timedelta
+        expires_at = datetime.combine(
+            payload.expected_arrival_date,
+            time(23, 59, 59, tzinfo=timezone.utc)
+        ) + timedelta(hours=24)
 
     booking = Booking(
         organization_id=org_id,

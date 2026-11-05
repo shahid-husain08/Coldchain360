@@ -65,6 +65,7 @@ class Booking(Base, TimestampMixin):
     commodity: Mapped[str] = mapped_column(String(100), nullable=False)
     variety: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     requested_quantity: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    received_quantity: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0.00"), nullable=False)
     capacity_unit: Mapped[CapacityUnit] = mapped_column(
         Enum(CapacityUnit, native_enum=False),
         default=CapacityUnit.BAGS,
@@ -138,6 +139,7 @@ class Booking(Base, TimestampMixin):
             name="fk_bookings_org_user"
         ),
         CheckConstraint("requested_quantity > 0", name="quantity_positive"),
+        CheckConstraint("received_quantity >= 0", name="booking_received_quantity_positive"),
     )
 
     def __repr__(self) -> str:
@@ -170,6 +172,7 @@ class BookingAllocation(Base):
         index=True
     )
     reserved_quantity: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    received_quantity: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0.00"), nullable=False)
     capacity_unit: Mapped[CapacityUnit] = mapped_column(
         Enum(CapacityUnit, native_enum=False),
         default=CapacityUnit.BAGS,
@@ -192,6 +195,7 @@ class BookingAllocation(Base):
 
     __table_args__ = (
         UniqueConstraint("booking_id", "storage_slot_id", name="uq_booking_allocations_booking_slot"),
+        UniqueConstraint("organization_id", "id", name="uq_booking_allocations_org_id"),
         ForeignKeyConstraint(
             ["organization_id", "booking_id"],
             ["bookings.organization_id", "bookings.id"],
@@ -205,6 +209,7 @@ class BookingAllocation(Base):
             name="fk_booking_allocations_org_slot"
         ),
         CheckConstraint("reserved_quantity > 0", name="booking_alloc_quantity_positive"),
+        CheckConstraint("received_quantity >= 0", name="booking_alloc_received_quantity_positive"),
     )
 
     def __repr__(self) -> str:

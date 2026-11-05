@@ -140,3 +140,4 @@ async def expire_booking_endpoint(
 ):
     """Expire an eligible pending booking whose expires_at timestamp has passed."""
     return await booking_service.expire_booking(db, id, current_user.organization_id)
+

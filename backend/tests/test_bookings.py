@@ -675,23 +675,33 @@ async def test_expire_booking_refinement_1_enforcement(
     data = await create_tenant_hierarchy(test_db, "BK_S14", "Booking Org S14", "user14@s14.com")
     auth_header = {"Authorization": f"Bearer {data['token']}"}
 
-    # Case A: Booking without expires_at cannot be expired
-    res_no_exp = await async_client.post(
-        "/api/v1/bookings",
-        json={
-            "customer_id": str(data["customer"].id),
-            "warehouse_id": str(data["warehouse"].id),
-            "commodity": "Potato",
-            "requested_quantity": 50.0,
-            "capacity_unit": "BAGS",
-            "expected_arrival_date": str(date.today() + timedelta(days=2)),
-            "preferred_slot_id": str(data["slot1"].id),
-        },
-        headers=auth_header,
+    # Case A: Booking without expires_at (legacy record) cannot be expired
+    no_exp_booking = models.Booking(
+        organization_id=data["org"].id,
+        customer_id=data["customer"].id,
+        warehouse_id=data["warehouse"].id,
+        booking_number="BK-NO-EXP",
+        booking_date=date.today(),
+        expected_arrival_date=date.today() + timedelta(days=1),
+        expires_at=None,
+        commodity="Potato",
+        requested_quantity=Decimal("50.00"),
+        capacity_unit=models.CapacityUnit.BAGS,
+        status=models.BookingStatus.PENDING,
     )
-    b_no_exp_id = res_no_exp.json()["id"]
+    test_db.add(no_exp_booking)
+    await test_db.flush()
+    no_exp_alloc = models.BookingAllocation(
+        organization_id=data["org"].id,
+        booking_id=no_exp_booking.id,
+        storage_slot_id=data["slot1"].id,
+        reserved_quantity=Decimal("50.00"),
+        capacity_unit=models.CapacityUnit.BAGS,
+    )
+    test_db.add(no_exp_alloc)
+    await test_db.commit()
 
-    fail_no_exp = await async_client.post(f"/api/v1/bookings/{b_no_exp_id}/expire", headers=auth_header)
+    fail_no_exp = await async_client.post(f"/api/v1/bookings/{no_exp_booking.id}/expire", headers=auth_header)
     assert fail_no_exp.status_code == 400
     assert "does not have an expiration timestamp set" in fail_no_exp.json()["detail"]
 

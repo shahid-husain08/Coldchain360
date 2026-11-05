@@ -35,6 +35,14 @@ from app.schemas.booking import (
     BookingResponse,
     BookingListResponse,
 )
+from app.schemas.goods_receipt import (
+    GoodsReceiptLineCreate,
+    GoodsReceiptLineResponse,
+    GoodsReceiptCreate,
+    GoodsReceiptUpdate,
+    GoodsReceiptResponse,
+    GoodsReceiptListResponse,
+)
 
 __all__ = [
     "LoginRequest",
@@ -66,4 +74,10 @@ __all__ = [
     "BookingCreate",
     "BookingResponse",
     "BookingListResponse",
+    "GoodsReceiptLineCreate",
+    "GoodsReceiptLineResponse",
+    "GoodsReceiptCreate",
+    "GoodsReceiptUpdate",
+    "GoodsReceiptResponse",
+    "GoodsReceiptListResponse",
 ]
