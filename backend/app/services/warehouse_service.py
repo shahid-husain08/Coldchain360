@@ -890,3 +890,4 @@ async def delete_slot(
 
     await db.delete(slot)
     await db.commit()
+

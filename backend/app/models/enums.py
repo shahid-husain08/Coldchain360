@@ -35,6 +35,13 @@ class CustomerStatus(str, Enum):
     SUSPENDED = "SUSPENDED"
 
 
+class CustomerType(str, Enum):
+    FARMER = "FARMER"
+    TRADER = "TRADER"
+    BUSINESS = "BUSINESS"
+    OTHER = "OTHER"
+
+
 class BookingStatus(str, Enum):
     PENDING = "PENDING"
     CONFIRMED = "CONFIRMED"

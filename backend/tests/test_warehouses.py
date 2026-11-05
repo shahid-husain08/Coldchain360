@@ -525,91 +525,108 @@ async def test_concurrent_slot_allocation_cannot_exceed_floor_capacity():
     and the second request is rejected (400 Bad Request: capacity exceeded).
     """
     import asyncio
-    from app.db.session import AsyncSessionLocal
+    from app.main import app
+    from app.db.session import get_db, AsyncSessionLocal, async_engine
     from httpx import ASGITransport
 
-    async with AsyncSessionLocal() as db_session:
-        # Check if database is accessible
-        try:
-            from sqlalchemy import text
-            await db_session.execute(text("SELECT 1"))
-        except Exception:
-            pytest.skip("PostgreSQL not accessible for live concurrency test.")
+    async def override_get_db():
+        async with AsyncSessionLocal() as session:
+            try:
+                yield session
+                await session.commit()
+            except Exception:
+                await session.rollback()
+                raise
 
-        # Seed data
-        unique_suffix = uuid.uuid4().hex[:6]
-        org = models.Organization(
-            name=f"Conc Org {unique_suffix}",
-            code=f"CONC_{unique_suffix.upper()}",
-            status=models.OrganizationStatus.ACTIVE
-        )
-        db_session.add(org)
-        await db_session.flush()
+    app.dependency_overrides[get_db] = override_get_db
 
-        user = models.User(
-            organization_id=org.id,
-            email=f"conc_{unique_suffix}@test.com",
-            password_hash=security.hash_password("Password123!"),
-            full_name="Concurrency Tester",
-            role=models.UserRole.OWNER,
-            is_active=True
-        )
-        db_session.add(user)
+    try:
+        async with AsyncSessionLocal() as db_session:
+            # Check if database is accessible
+            try:
+                from sqlalchemy import text
+                await db_session.execute(text("SELECT 1"))
+            except Exception:
+                pytest.skip("PostgreSQL not accessible for live concurrency test.")
 
-        wh = models.Warehouse(organization_id=org.id, name="Conc Wh", code=f"WH_{unique_suffix}")
-        db_session.add(wh)
-        await db_session.flush()
-
-        ch = models.Chamber(
-            organization_id=org.id,
-            warehouse_id=wh.id,
-            name="Conc Ch",
-            code=f"CH_{unique_suffix}",
-            capacity=Decimal("2000.00"),
-            capacity_unit=models.CapacityUnit.BAGS,
-        )
-        db_session.add(ch)
-        await db_session.flush()
-
-        # Floor with 1000 BAGS
-        fl = models.Floor(
-            organization_id=org.id,
-            chamber_id=ch.id,
-            name="Conc Fl",
-            floor_number=1,
-            capacity=Decimal("1000.00"),
-            capacity_unit=models.CapacityUnit.BAGS,
-        )
-        db_session.add(fl)
-        await db_session.commit()
-
-        token = security.create_access_token(user_id=user.id, organization_id=org.id, role=user.role.value)
-        floor_id = fl.id
-
-    from app.main import app
-    transport = ASGITransport(app=app)
-
-    async def create_slot_task(slot_code: str):
-        async with AsyncClient(transport=transport, base_url="http://testserver") as client:
-            return await client.post(
-                f"/api/v1/floors/{floor_id}/slots",
-                json={
-                    "name": f"Slot {slot_code}",
-                    "code": slot_code,
-                    "capacity": 700.0,
-                    "capacity_unit": "BAGS",
-                    "status": "AVAILABLE"
-                },
-                headers={"Authorization": f"Bearer {token}"}
+            # Seed data
+            unique_suffix = uuid.uuid4().hex[:6]
+            org = models.Organization(
+                name=f"Conc Org {unique_suffix}",
+                code=f"CONC_{unique_suffix.upper()}",
+                status=models.OrganizationStatus.ACTIVE
             )
+            db_session.add(org)
+            await db_session.flush()
 
-    # Launch two simultaneous requests
-    res1, res2 = await asyncio.gather(
-        create_slot_task("S-CONC-1"),
-        create_slot_task("S-CONC-2"),
-    )
+            user = models.User(
+                organization_id=org.id,
+                email=f"conc_{unique_suffix}@test.com",
+                password_hash=security.hash_password("Password123!"),
+                full_name="Concurrency Tester",
+                role=models.UserRole.OWNER,
+                is_active=True
+            )
+            db_session.add(user)
 
-    statuses = [res1.status_code, res2.status_code]
-    # Exactly one must succeed (201) and one must be rejected (400)
-    assert 201 in statuses, f"Expected one 201 success, got {statuses}"
-    assert 400 in statuses, f"Expected one 400 rejection for capacity overflow, got {statuses}"
+            wh = models.Warehouse(organization_id=org.id, name="Conc Wh", code=f"WH_{unique_suffix}")
+            db_session.add(wh)
+            await db_session.flush()
+
+            ch = models.Chamber(
+                organization_id=org.id,
+                warehouse_id=wh.id,
+                name="Conc Ch",
+                code=f"CH_{unique_suffix}",
+                capacity=Decimal("2000.00"),
+                capacity_unit=models.CapacityUnit.BAGS,
+            )
+            db_session.add(ch)
+            await db_session.flush()
+
+            # Floor with 1000 BAGS
+            fl = models.Floor(
+                organization_id=org.id,
+                chamber_id=ch.id,
+                name="Conc Fl",
+                floor_number=1,
+                capacity=Decimal("1000.00"),
+                capacity_unit=models.CapacityUnit.BAGS,
+            )
+            db_session.add(fl)
+            await db_session.commit()
+
+            token = security.create_access_token(user_id=user.id, organization_id=org.id, role=user.role.value)
+            floor_id = fl.id
+
+        transport = ASGITransport(app=app)
+
+        async def create_slot_task(slot_code: str):
+            async with AsyncClient(transport=transport, base_url="http://testserver") as client:
+                return await client.post(
+                    f"/api/v1/floors/{floor_id}/slots",
+                    json={
+                        "name": f"Slot {slot_code}",
+                        "code": slot_code,
+                        "capacity": 700.0,
+                        "capacity_unit": "BAGS",
+                        "status": "AVAILABLE"
+                    },
+                    headers={"Authorization": f"Bearer {token}"}
+                )
+
+        # Launch two simultaneous requests
+        res1, res2 = await asyncio.gather(
+            create_slot_task("S-CONC-1"),
+            create_slot_task("S-CONC-2"),
+        )
+
+        statuses = [res1.status_code, res2.status_code]
+        # Exactly one must succeed (201) and one must be rejected (400)
+        assert 201 in statuses, f"Expected one 201 success, got {statuses}"
+        assert 400 in statuses, f"Expected one 400 rejection for capacity overflow, got {statuses}"
+
+    finally:
+        app.dependency_overrides.clear()
+        await async_engine.dispose()
+

@@ -100,3 +100,4 @@ async def list_slots_on_floor_endpoint(
 ):
     """List all storage slots on a floor."""
     return await warehouse_service.get_slots_by_floor(db, floor_id, current_user.organization_id)
+

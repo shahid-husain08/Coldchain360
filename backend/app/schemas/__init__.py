@@ -22,6 +22,12 @@ from app.schemas.warehouse import (
     WarehouseResponse,
     WarehouseTreeResponse,
 )
+from app.schemas.customer import (
+    CustomerCreate,
+    CustomerUpdate,
+    CustomerResponse,
+    CustomerListResponse,
+)
 
 __all__ = [
     "LoginRequest",
@@ -44,4 +50,8 @@ __all__ = [
     "WarehouseUpdate",
     "WarehouseResponse",
     "WarehouseTreeResponse",
+    "CustomerCreate",
+    "CustomerUpdate",
+    "CustomerResponse",
+    "CustomerListResponse",
 ]

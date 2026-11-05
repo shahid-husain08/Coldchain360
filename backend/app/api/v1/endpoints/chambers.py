@@ -100,3 +100,4 @@ async def list_floors_in_chamber_endpoint(
 ):
     """List all floors in a chamber."""
     return await warehouse_service.get_floors_by_chamber(db, chamber_id, current_user.organization_id)
+

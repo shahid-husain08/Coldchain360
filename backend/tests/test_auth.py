@@ -269,7 +269,7 @@ async def test_concurrent_refresh_requests_cannot_both_succeed(test_db: AsyncSes
     from httpx import AsyncClient, ASGITransport
     from sqlalchemy import select
     from app.main import app
-    from app.db.session import get_db, AsyncSessionLocal
+    from app.db.session import get_db, AsyncSessionLocal, async_engine
 
     # Connect to the live database for true multi-connection concurrency
     async def override_get_db():
@@ -330,6 +330,7 @@ async def test_concurrent_refresh_requests_cannot_both_succeed(test_db: AsyncSes
             assert 401 in statuses, f"Expected at least one rejection, got {statuses}"
 
     app.dependency_overrides.clear()
+    await async_engine.dispose()
 
 
 @pytest.mark.asyncio

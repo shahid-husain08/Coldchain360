@@ -148,3 +148,4 @@ async def list_chambers_in_warehouse_endpoint(
 ):
     """List all chambers under a warehouse."""
     return await warehouse_service.get_chambers_by_warehouse(db, warehouse_id, current_user.organization_id)
+

@@ -63,3 +63,4 @@ async def delete_slot_endpoint(
 ):
     """Safely delete storage slot if it has no associated inventory batches, bookings, or movements."""
     await warehouse_service.delete_slot(db, id, current_user.organization_id)
+

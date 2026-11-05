@@ -229,3 +229,4 @@ class WarehouseTreeResponse(BaseModel):
     address: Optional[str]
     is_active: bool
     chambers: List[ChamberTree] = Field(default_factory=list)
+
