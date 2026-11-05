@@ -5,6 +5,7 @@ from app.models.enums import (
     CapacityUnit,
     SlotStatus,
     CustomerStatus,
+    CustomerType,
     BookingStatus,
     GoodsReceiptStatus,
     BatchStatus,
@@ -13,7 +14,7 @@ from app.models.enums import (
 from app.models.organization import Organization, User
 from app.models.warehouse import Warehouse, Chamber, Floor, StorageSlot
 from app.models.customer import Customer
-from app.models.booking import Booking
+from app.models.booking import Booking, BookingAllocation
 from app.models.goods_receipt import GoodsReceipt, GoodsReceiptLine
 from app.models.inventory import InventoryBatch, BatchLocation, StockMovement
 from app.models.refresh_session import RefreshSession
@@ -26,6 +27,7 @@ __all__ = [
     "CapacityUnit",
     "SlotStatus",
     "CustomerStatus",
+    "CustomerType",
     "BookingStatus",
     "GoodsReceiptStatus",
     "BatchStatus",
@@ -38,6 +40,7 @@ __all__ = [
     "StorageSlot",
     "Customer",
     "Booking",
+    "BookingAllocation",
     "GoodsReceipt",
     "GoodsReceiptLine",
     "InventoryBatch",

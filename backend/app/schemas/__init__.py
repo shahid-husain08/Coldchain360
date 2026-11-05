@@ -28,6 +28,13 @@ from app.schemas.customer import (
     CustomerResponse,
     CustomerListResponse,
 )
+from app.schemas.booking import (
+    BookingAllocationItem,
+    BookingAllocationResponse,
+    BookingCreate,
+    BookingResponse,
+    BookingListResponse,
+)
 
 __all__ = [
     "LoginRequest",
@@ -54,4 +61,9 @@ __all__ = [
     "CustomerUpdate",
     "CustomerResponse",
     "CustomerListResponse",
+    "BookingAllocationItem",
+    "BookingAllocationResponse",
+    "BookingCreate",
+    "BookingResponse",
+    "BookingListResponse",
 ]
