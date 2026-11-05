@@ -13,6 +13,7 @@ from alembic import context
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app.core.config import settings
+import app.models  # Ensure all ORM models are registered
 from app.db.base import Base
 
 # this is the Alembic Config object, which provides

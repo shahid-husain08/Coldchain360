@@ -1,0 +1,64 @@
+from enum import Enum
+
+
+class UserRole(str, Enum):
+    OWNER = "OWNER"
+    WAREHOUSE_MANAGER = "WAREHOUSE_MANAGER"
+    STAFF = "STAFF"
+    CUSTOMER = "CUSTOMER"
+
+
+class OrganizationStatus(str, Enum):
+    ACTIVE = "ACTIVE"
+    INACTIVE = "INACTIVE"
+    SUSPENDED = "SUSPENDED"
+
+
+class CapacityUnit(str, Enum):
+    BAGS = "BAGS"
+    KG = "KG"
+    CRATES = "CRATES"
+
+
+class SlotStatus(str, Enum):
+    AVAILABLE = "AVAILABLE"
+    PARTIAL = "PARTIAL"
+    OCCUPIED = "OCCUPIED"
+    RESERVED = "RESERVED"
+    MAINTENANCE = "MAINTENANCE"
+    INACTIVE = "INACTIVE"
+
+
+class CustomerStatus(str, Enum):
+    ACTIVE = "ACTIVE"
+    INACTIVE = "INACTIVE"
+    SUSPENDED = "SUSPENDED"
+
+
+class BookingStatus(str, Enum):
+    PENDING = "PENDING"
+    CONFIRMED = "CONFIRMED"
+    CANCELLED = "CANCELLED"
+    EXPIRED = "EXPIRED"
+    PARTIALLY_RECEIVED = "PARTIALLY_RECEIVED"
+    COMPLETED = "COMPLETED"
+
+
+class GoodsReceiptStatus(str, Enum):
+    DRAFT = "DRAFT"
+    RECEIVED = "RECEIVED"
+    CANCELLED = "CANCELLED"
+
+
+class BatchStatus(str, Enum):
+    ACTIVE = "ACTIVE"
+    DEPLETED = "DEPLETED"
+    QUARANTINED = "QUARANTINED"
+    CONDEMNED = "CONDEMNED"
+
+
+class StockMovementType(str, Enum):
+    INWARD = "INWARD"
+    OUTWARD = "OUTWARD"
+    TRANSFER = "TRANSFER"
+    ADJUSTMENT = "ADJUSTMENT"

@@ -1,0 +1,84 @@
+import uuid
+from typing import List, TYPE_CHECKING
+from sqlalchemy import String, Boolean, Enum, ForeignKey, UniqueConstraint, Uuid
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+from app.db.base import Base, TimestampMixin
+from app.models.enums import OrganizationStatus, UserRole
+
+if TYPE_CHECKING:
+    from app.models.warehouse import Warehouse
+    from app.models.customer import Customer
+
+
+class Organization(Base, TimestampMixin):
+    """Multi-tenant organization account (Cold Storage business)."""
+    __tablename__ = "organizations"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        Uuid,
+        primary_key=True,
+        default=uuid.uuid4
+    )
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    code: Mapped[str] = mapped_column(String(50), nullable=False, unique=True, index=True)
+    status: Mapped[OrganizationStatus] = mapped_column(
+        Enum(OrganizationStatus, native_enum=False),
+        default=OrganizationStatus.ACTIVE,
+        nullable=False
+    )
+
+    # Relationships
+    users: Mapped[List["User"]] = relationship(
+        "User",
+        back_populates="organization",
+        cascade="all, delete-orphan"
+    )
+    warehouses: Mapped[List["Warehouse"]] = relationship(
+        "Warehouse",
+        back_populates="organization",
+        cascade="all, delete-orphan"
+    )
+    customers: Mapped[List["Customer"]] = relationship(
+        "Customer",
+        back_populates="organization",
+        cascade="all, delete-orphan"
+    )
+
+    def __repr__(self) -> str:
+        return f"<Organization {self.name} (Code: {self.code})>"
+
+
+class User(Base, TimestampMixin):
+    """User account scoped to an organization with Role-Based Access Control."""
+    __tablename__ = "users"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        Uuid,
+        primary_key=True,
+        default=uuid.uuid4
+    )
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid,
+        ForeignKey("organizations.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True
+    )
+    email: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
+    password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    full_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    role: Mapped[UserRole] = mapped_column(
+        Enum(UserRole, native_enum=False),
+        default=UserRole.STAFF,
+        nullable=False
+    )
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+    # Relationships
+    organization: Mapped["Organization"] = relationship("Organization", back_populates="users")
+
+    __table_args__ = (
+        UniqueConstraint("organization_id", "email", name="uq_users_organization_email"),
+    )
+
+    def __repr__(self) -> str:
+        return f"<User {self.email} (Role: {self.role.value})>"
