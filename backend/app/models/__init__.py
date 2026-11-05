@@ -16,6 +16,7 @@ from app.models.customer import Customer
 from app.models.booking import Booking
 from app.models.goods_receipt import GoodsReceipt, GoodsReceiptLine
 from app.models.inventory import InventoryBatch, BatchLocation, StockMovement
+from app.models.refresh_session import RefreshSession
 
 __all__ = [
     "Base",
@@ -42,4 +43,5 @@ __all__ = [
     "InventoryBatch",
     "BatchLocation",
     "StockMovement",
+    "RefreshSession",
 ]

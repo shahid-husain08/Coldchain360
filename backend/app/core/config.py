@@ -50,6 +50,18 @@ class Settings(BaseSettings):
     DATABASE_URL: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/coldchain360_db"
     DATABASE_URL_SYNC: str = "postgresql://postgres:postgres@localhost:5432/coldchain360_db"
 
+    # Authentication & Security
+    JWT_SECRET_KEY: str = "coldchain360-dev-insecure-secret-key-change-in-production-1234567890"
+    JWT_ALGORITHM: str = "HS256"
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 15
+    REFRESH_TOKEN_EXPIRE_DAYS: int = 7
+
+    # Cookie Security Settings
+    COOKIE_SECURE: bool = False
+    COOKIE_SAMESITE: str = "lax"
+    REFRESH_COOKIE_NAME: str = "cc360_refresh_token"
+    REFRESH_COOKIE_PATH: str = "/api/v1/auth"
+
 
 settings = Settings()
 

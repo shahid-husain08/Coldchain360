@@ -8,6 +8,7 @@ from app.models.enums import OrganizationStatus, UserRole
 if TYPE_CHECKING:
     from app.models.warehouse import Warehouse
     from app.models.customer import Customer
+    from app.models.refresh_session import RefreshSession
 
 
 class Organization(Base, TimestampMixin):
@@ -75,6 +76,12 @@ class User(Base, TimestampMixin):
 
     # Relationships
     organization: Mapped["Organization"] = relationship("Organization", back_populates="users")
+    refresh_sessions: Mapped[List["RefreshSession"]] = relationship(
+        "RefreshSession",
+        back_populates="user",
+        cascade="all, delete-orphan",
+        passive_deletes=True
+    )
 
     __table_args__ = (
         UniqueConstraint("organization_id", "email", name="uq_users_organization_email"),
@@ -82,3 +89,4 @@ class User(Base, TimestampMixin):
 
     def __repr__(self) -> str:
         return f"<User {self.email} (Role: {self.role.value})>"
+

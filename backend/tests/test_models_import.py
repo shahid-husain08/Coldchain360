@@ -75,3 +75,4 @@ def test_stock_movement_type_enums():
     expected_types = {"INWARD", "OUTWARD", "TRANSFER", "ADJUSTMENT"}
     actual_types = {t.value for t in models.StockMovementType}
     assert expected_types == actual_types
+

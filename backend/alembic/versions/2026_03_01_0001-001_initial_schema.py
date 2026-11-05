@@ -339,3 +339,4 @@ def downgrade() -> None:
     op.drop_table('warehouses')
     op.drop_table('users')
     op.drop_table('organizations')
+

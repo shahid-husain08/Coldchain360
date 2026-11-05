@@ -47,3 +47,4 @@ class Customer(Base, TimestampMixin):
 
     def __repr__(self) -> str:
         return f"<Customer {self.name} (Phone: {self.phone})>"
+

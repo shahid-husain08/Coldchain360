@@ -62,3 +62,4 @@ class StockMovementType(str, Enum):
     OUTWARD = "OUTWARD"
     TRANSFER = "TRANSFER"
     ADJUSTMENT = "ADJUSTMENT"
+
