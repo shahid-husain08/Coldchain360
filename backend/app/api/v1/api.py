@@ -12,6 +12,7 @@ from app.api.v1.endpoints import (
     inventory,
     outward,
     dashboard,
+    reports,
 )
 
 api_router = APIRouter()
@@ -29,3 +30,4 @@ api_router.include_router(outward.orders_router, prefix="/outward-orders", tags=
 api_router.include_router(outward.dispatches_router, prefix="/dispatches", tags=["Outward Dispatches"])
 api_router.include_router(outward.gate_passes_router, prefix="/gate-passes", tags=["Gate Passes"])
 api_router.include_router(dashboard.router, prefix="/dashboard", tags=["Dashboard"])
+api_router.include_router(reports.router, prefix="/reports", tags=["Reports"])

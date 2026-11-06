@@ -92,6 +92,18 @@ from app.schemas.outward import (
     GatePassExitRequest,
     GatePassCancelRequest,
 )
+from app.schemas.reports import (
+    UnitQuantitySummary,
+    ReportPageResponse,
+    CurrentStockItem,
+    CapacityReportItem,
+    CustomerStockItem,
+    InwardHistoryItem,
+    OutwardHistoryItem,
+    BookingReportItem,
+    StockLedgerItem,
+    BatchAgeingItem,
+)
 
 __all__ = [
     "LoginRequest",
@@ -174,4 +186,14 @@ __all__ = [
     "GatePassListResponse",
     "GatePassExitRequest",
     "GatePassCancelRequest",
+    "UnitQuantitySummary",
+    "ReportPageResponse",
+    "CurrentStockItem",
+    "CapacityReportItem",
+    "CustomerStockItem",
+    "InwardHistoryItem",
+    "OutwardHistoryItem",
+    "BookingReportItem",
+    "StockLedgerItem",
+    "BatchAgeingItem",
 ]

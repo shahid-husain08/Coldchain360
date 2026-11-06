@@ -1009,7 +1009,10 @@ async def test_concurrent_booking_allocation_cannot_overallocate_live_db():
     try:
         async with AsyncSessionLocal() as db_session:
             from sqlalchemy import text
-            await db_session.execute(text("SELECT 1"))
+            try:
+                await db_session.execute(text("SELECT 1"))
+            except Exception as exc:
+                pytest.skip(f"Live PostgreSQL container not reachable: {exc}")
 
             unique_suffix = uuid.uuid4().hex[:6]
             org = models.Organization(

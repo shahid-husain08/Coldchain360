@@ -272,6 +272,12 @@ async def test_concurrent_refresh_requests_cannot_both_succeed(test_db: AsyncSes
     from app.db.session import get_db, AsyncSessionLocal, async_engine
 
     # Connect to the live database for true multi-connection concurrency
+    try:
+        async with async_engine.connect() as conn:
+            pass
+    except Exception as exc:
+        pytest.skip(f"Live PostgreSQL container not reachable: {exc}")
+
     async def override_get_db():
         async with AsyncSessionLocal() as session:
             try:
