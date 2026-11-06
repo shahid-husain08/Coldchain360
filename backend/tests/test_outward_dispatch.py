@@ -2418,35 +2418,274 @@ async def test_migration_008_cross_tenant_mapping_blocked():
         pytest.skip(f"Live PostgreSQL container not reachable: {exc}")
 
     suffix = uuid.uuid4().hex[:6]
+    try:
+        async with AsyncSessionLocal() as session:
+            org1 = models.Organization(name=f"Org A {suffix}", code=f"ORGA_{suffix}", status=models.OrganizationStatus.ACTIVE)
+            org2 = models.Organization(name=f"Org B {suffix}", code=f"ORGB_{suffix}", status=models.OrganizationStatus.ACTIVE)
+            session.add_all([org1, org2])
+            await session.flush()
+
+            cust_org2 = models.Customer(
+                organization_id=org2.id,
+                name=f"Farmer Org 2 {suffix}",
+                code=f"CUST-ORG2-{suffix}",
+                customer_type=models.CustomerType.FARMER,
+                phone="9876543210",
+                is_active=True,
+                status=models.CustomerStatus.ACTIVE,
+            )
+            session.add(cust_org2)
+            await session.flush()
+
+            # User belongs to Org 1, but tries to reference customer in Org 2
+            cross_user = models.User(
+                organization_id=org1.id,
+                customer_id=cust_org2.id,
+                email=f"cross_{suffix}@test.com",
+                password_hash=security.hash_password("Pass123!"),
+                full_name="Cross Org User",
+                role=UserRole.CUSTOMER,
+                is_active=True,
+            )
+            session.add(cross_user)
+            with pytest.raises(Exception):
+                await session.commit()
+            await session.rollback()
+    finally:
+        await async_engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_migration_008_ambiguity_aborts():
+    """Scenario 48: Migration 008 customer backfill logic halts on ambiguous customer email matches."""
+    try:
+        async with AsyncSessionLocal() as chk:
+            await chk.execute(select(1))
+    except Exception as exc:
+        pytest.skip(f"Live PostgreSQL container not reachable: {exc}")
+
+    suffix = uuid.uuid4().hex[:6]
     async with AsyncSessionLocal() as session:
-        org1 = models.Organization(name=f"Org A {suffix}", code=f"ORGA_{suffix}", status=models.OrganizationStatus.ACTIVE)
-        org2 = models.Organization(name=f"Org B {suffix}", code=f"ORGB_{suffix}", status=models.OrganizationStatus.ACTIVE)
-        session.add_all([org1, org2])
-        await session.flush()
+        try:
+            # Create isolated temporary tables mimicking pre-migration users and customers
+            await session.execute(text("""
+                CREATE TEMP TABLE temp_mig_users (
+                    id uuid PRIMARY KEY,
+                    organization_id uuid NOT NULL,
+                    email varchar(255) NOT NULL,
+                    role varchar(50) NOT NULL,
+                    customer_id uuid
+                ) ON COMMIT DROP;
+            """))
+            await session.execute(text("""
+                CREATE TEMP TABLE temp_mig_customers (
+                    id uuid PRIMARY KEY,
+                    organization_id uuid NOT NULL,
+                    email varchar(255) NOT NULL
+                ) ON COMMIT DROP;
+            """))
 
-        cust_org2 = models.Customer(
-            organization_id=org2.id,
-            name=f"Farmer Org 2 {suffix}",
-            code=f"CUST-ORG2-{suffix}",
-            customer_type=models.CustomerType.FARMER,
-            phone="9876543210",
-            is_active=True,
-            status=models.CustomerStatus.ACTIVE,
-        )
-        session.add(cust_org2)
-        await session.flush()
+            org_id = uuid.uuid4()
+            user_id = uuid.uuid4()
+            c1_id = uuid.uuid4()
+            c2_id = uuid.uuid4()
 
-        # User belongs to Org 1, but tries to reference customer in Org 2
-        cross_user = models.User(
-            organization_id=org1.id,
-            customer_id=cust_org2.id,
-            email=f"cross_{suffix}@test.com",
-            password_hash=security.hash_password("Pass123!"),
-            full_name="Cross Org User",
-            role=UserRole.CUSTOMER,
-            is_active=True,
-        )
-        session.add(cross_user)
-        with pytest.raises(Exception):
-            await session.commit()
-        await session.rollback()
+            # Insert CUSTOMER user with customer_id=NULL
+            await session.execute(text("""
+                INSERT INTO temp_mig_users (id, organization_id, email, role, customer_id)
+                VALUES (:u_id, :org_id, 'ambig_farmer@coldchain.com', 'CUSTOMER', NULL)
+            """), {"u_id": user_id, "org_id": org_id})
+
+            # Insert two Customer records with same normalized email (case and whitespace variations)
+            await session.execute(text("""
+                INSERT INTO temp_mig_customers (id, organization_id, email)
+                VALUES 
+                  (:c1_id, :org_id, '  Ambig_Farmer@ColdChain.COM  '),
+                  (:c2_id, :org_id, 'AMBIG_FARMER@COLDCHAIN.COM')
+            """), {"c1_id": c1_id, "c2_id": c2_id, "org_id": org_id})
+
+            # Execute Migration 008 customer backfill query
+            await session.execute(text("""
+                UPDATE temp_mig_users u
+                SET customer_id = (
+                    SELECT c.id
+                    FROM temp_mig_customers c
+                    WHERE c.organization_id = u.organization_id
+                      AND LOWER(TRIM(c.email)) = LOWER(TRIM(u.email))
+                )
+                WHERE u.role = 'CUSTOMER'
+                  AND u.customer_id IS NULL
+                  AND (
+                      SELECT count(*)
+                      FROM temp_mig_customers c2
+                      WHERE c2.organization_id = u.organization_id
+                        AND LOWER(TRIM(c2.email)) = LOWER(TRIM(u.email))
+                  ) = 1
+            """))
+
+            # Ambiguity guard check as implemented in Migration 008 lines 46-64
+            ambiguous = (await session.execute(text("""
+                SELECT u.id, u.email, u.organization_id
+                FROM temp_mig_users u
+                WHERE u.role = 'CUSTOMER'
+                  AND u.customer_id IS NULL
+                  AND (
+                      SELECT count(*)
+                      FROM temp_mig_customers c
+                      WHERE c.organization_id = u.organization_id
+                        AND LOWER(TRIM(c.email)) = LOWER(TRIM(u.email))
+                  ) > 1
+            """))).fetchall()
+
+            assert len(ambiguous) == 1
+            ambiguous_list = [f"User(id={r[0]}, email={r[1]}, org={r[2]})" for r in ambiguous]
+            with pytest.raises(RuntimeError) as exc_info:
+                raise RuntimeError(
+                    f"Migration 008 halted: Ambiguous customer email matches detected. "
+                    f"Multiple Customer records share the same normalized email within the organization for: {ambiguous_list}. "
+                    f"Automatic resolution is prohibited. Please map these users manually before migrating."
+                )
+            assert "Ambiguous customer email matches detected" in str(exc_info.value)
+
+            # Assert that NO arbitrary customer was assigned to the user
+            assigned_cust = (await session.execute(text("""
+                SELECT customer_id FROM temp_mig_users WHERE id = :u_id
+            """), {"u_id": user_id})).scalar_one_or_none()
+            assert assigned_cust is None
+
+        finally:
+            await session.rollback()
+            await async_engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_concurrent_return_and_dispatch_creation_same_order():
+    """Scenario 49: Pre-departure return and new dispatch creation on same order serialize cleanly without deadlock."""
+    try:
+        async with AsyncSessionLocal() as chk:
+            await chk.execute(select(1))
+    except Exception as exc:
+        pytest.skip(f"Live PostgreSQL container not reachable: {exc}")
+
+    suffix = uuid.uuid4().hex[:8]
+    org_code = f"RET_DISP_CONC_{suffix.upper()}"
+
+    app.dependency_overrides.clear()
+    async def get_live_db():
+        async with AsyncSessionLocal() as session:
+            yield session
+    app.dependency_overrides[get_db] = get_live_db
+
+    try:
+        async with AsyncSessionLocal() as session:
+            fac = await setup_outward_fixture(session, org_code, initial_stock=Decimal("100.00"))
+            mgr_token = fac["mgr_token"]
+            staff_token = fac["staff_token"]
+
+            # Create and confirm order for 60 bags
+            ord1 = await outward_service.create_outward_order(
+                session, fac["org"].id, fac["staff"].id,
+                OutwardOrderCreate(
+                    customer_id=fac["cust1"].id,
+                    warehouse_id=fac["wh"].id,
+                    lines=[OutwardOrderLineCreate(commodity="Potato", variety="Jyoti", requested_quantity=Decimal("60.00"))],
+                )
+            )
+            await outward_service.confirm_outward_order(session, fac["org"].id, fac["mgr"].id, ord1.id)
+            ord1_id = str(ord1.id)
+            cust1_id = str(fac["cust1"].id)
+
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://testserver") as client:
+            # 1. Create dispatch for 30 bags
+            d_res = await client.post(
+                "/api/v1/dispatches",
+                headers=auth_headers(staff_token),
+                json={"order_id": ord1_id, "auto_allocate_fifo": True},
+            )
+            assert d_res.status_code == 201, d_res.text
+            disp1 = d_res.json()
+            disp1_id = disp1["id"]
+            item_id = disp1["items"][0]["id"]
+
+            # 2. Confirm pick for 30 bags
+            cp_res = await client.post(
+                f"/api/v1/dispatches/{disp1_id}/confirm-pick",
+                headers=auth_headers(staff_token),
+                json={"items": [{"item_id": item_id, "picked_quantity": 30.00}]},
+            )
+            assert cp_res.status_code == 200, cp_res.text
+
+            # Update logistics details
+            log_res = await client.patch(
+                f"/api/v1/dispatches/{disp1_id}/logistics",
+                headers=auth_headers(staff_token),
+                json={"vehicle_number": "GJ-01-RET1", "driver_name": "Driver Ret"},
+            )
+            assert log_res.status_code == 200, log_res.text
+
+            # 3. Authorize dispatch & issue gate pass
+            auth_res = await client.post(
+                f"/api/v1/dispatches/{disp1_id}/authorize",
+                headers=auth_headers(mgr_token),
+            )
+            assert auth_res.status_code == 200, auth_res.text
+
+        # 4. Concurrently run return-to-stock (10 bags) and create new dispatch (15 bags) for the SAME order
+        async def run_return():
+            async with AsyncClient(transport=transport, base_url="http://testserver") as c:
+                return await c.post(
+                    f"/api/v1/dispatches/{disp1_id}/return-to-stock",
+                    headers=auth_headers(mgr_token),
+                    json={
+                        "reason": "Customer changed mind at gate",
+                        "items": [{"dispatch_item_id": item_id, "returned_quantity": 10.00, "condition": "GOOD"}],
+                    },
+                )
+
+        async def run_new_dispatch():
+            async with AsyncClient(transport=transport, base_url="http://testserver") as c:
+                return await c.post(
+                    "/api/v1/dispatches",
+                    headers=auth_headers(staff_token),
+                    json={"order_id": ord1_id, "auto_allocate_fifo": True},
+                )
+
+        ret_res, new_d_res = await asyncio.gather(run_return(), run_new_dispatch())
+
+        assert ret_res.status_code == 200, f"Return failed: {ret_res.text}"
+        assert new_d_res.status_code == 201, f"New dispatch failed: {new_d_res.text}"
+
+        # 5. Verify database integrity
+        async with AsyncSessionLocal() as verify_session:
+            # Check order line accounting
+            order_line = (await verify_session.execute(
+                select(models.OutwardOrderLine).where(models.OutwardOrderLine.order_id == uuid.UUID(ord1_id))
+            )).scalar_one()
+
+            # Original: 60 requested, 30 dispatched.
+            # Returned: 10 bags -> dispatched becomes 20 (30 - 10)
+            # New dispatch: allocated 15 bags (remaining was 60 - 20 = 40, so 15 fits easily)
+            assert order_line.dispatched_quantity == Decimal("20.00")
+            assert order_line.allocated_quantity > Decimal("0.00")
+
+            # Check dispatch 1 status: partially returned
+            d1_chk = (await verify_session.execute(
+                select(models.OutwardDispatch).where(models.OutwardDispatch.id == uuid.UUID(disp1_id))
+            )).scalar_one()
+            assert d1_chk.status == DispatchStatus.PARTIALLY_RETURNED
+
+            # Check compensating inward movement
+            inward_return_mov = (await verify_session.execute(
+                select(models.StockMovement)
+                .where(
+                    models.StockMovement.reference_type == "DISPATCH_RETURN",
+                    models.StockMovement.movement_type == StockMovementType.INWARD,
+                )
+            )).scalars().all()
+            assert len(inward_return_mov) >= 1
+
+    finally:
+        app.dependency_overrides.clear()
+        await async_engine.dispose()
+

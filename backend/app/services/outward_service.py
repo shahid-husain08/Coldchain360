@@ -1263,6 +1263,18 @@ async def return_to_stock(
                     detail="Vehicle has already departed the facility. Post-departure customer returns must be processed via formal inward return receipt."
                 )
 
+            # Lock parent OutwardOrder BEFORE any order lines or inventory resources!
+            # Preserves lock hierarchy: OutwardDispatch -> GatePass -> OutwardOrder -> OutwardOrderLine -> StorageSlot -> BatchLocation -> InventoryBatch
+            parent_order = (await db.execute(
+                select(OutwardOrder)
+                .options(selectinload(OutwardOrder.lines))
+                .where(OutwardOrder.id == dispatch.order_id, OutwardOrder.organization_id == org_id)
+                .with_for_update()
+            )).scalar_one_or_none()
+
+            if not parent_order:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Parent outward order not found.")
+
             item_map = {item.id: item for item in dispatch.items}
             submitted_item_ids = {r.dispatch_item_id for r in payload.items}
             if not submitted_item_ids.issubset(item_map.keys()):
@@ -1524,14 +1536,7 @@ async def return_to_stock(
                 gate_pass.total_quantity -= total_returned_qty_this_call
                 gate_pass.gate_remarks = (gate_pass.gate_remarks or "") + f" [Amended via return: -{total_returned_qty_this_call} {dispatch.unit.value}]"
 
-            # Re-evaluate parent order status
-            parent_order = (await db.execute(
-                select(OutwardOrder)
-                .options(selectinload(OutwardOrder.lines))
-                .where(OutwardOrder.id == dispatch.order_id, OutwardOrder.organization_id == org_id)
-                .with_for_update()
-            )).scalar_one()
-
+            # Re-evaluate parent order status (parent_order already locked in hierarchy above)
             total_req = sum(l.requested_quantity for l in parent_order.lines)
             total_disp = sum(l.dispatched_quantity for l in parent_order.lines)
 
