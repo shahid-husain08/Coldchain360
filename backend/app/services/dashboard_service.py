@@ -339,6 +339,8 @@ async def _get_today_throughput(
             OutwardDispatchReturn.organization_id == org_id,
             OutwardDispatchReturn.created_at >= today_start,
             OutwardDispatchReturn.created_at <= today_end,
+            OutwardDispatch.dispatched_at >= today_start,
+            OutwardDispatch.dispatched_at <= today_end,
             *([OutwardDispatch.warehouse_id == warehouse_id] if warehouse_id else []),
         )
         .group_by(OutwardDispatchReturn.unit)

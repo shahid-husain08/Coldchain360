@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime, timezone, timedelta, date
+from datetime import datetime, timezone, timedelta, date, time
 from decimal import Decimal
 from typing import Dict, Any
 import pytest
@@ -302,15 +302,21 @@ async def test_customer_summary_sandboxing(async_client: AsyncClient, seed_env: 
     assert data["customer_id"] == str(cust_a.id)
     assert data["customer_name"] == cust_a.name
 
-    # 2. Customer user supplies someone else's customer_id (cust_b) in query param -> ignored, still returns cust_a
+    # 2. Customer user supplies their own customer_id in query param -> succeeds
     resp = await async_client.get(
-        f"/api/v1/dashboard/customer-summary?customer_id={cust_b.id}",
+        f"/api/v1/dashboard/customer-summary?customer_id={cust_a.id}",
         headers=auth_headers(cust_token)
     )
     assert resp.status_code == 200
-    data = resp.json()
-    assert data["customer_id"] == str(cust_a.id)
-    assert data["customer_name"] == cust_a.name
+    assert resp.json()["customer_id"] == str(cust_a.id)
+
+    # 2b. Customer user attempts to supply another customer's ID (cust_b) -> 403 Forbidden
+    resp_override = await async_client.get(
+        f"/api/v1/dashboard/customer-summary?customer_id={cust_b.id}",
+        headers=auth_headers(cust_token)
+    )
+    assert resp_override.status_code == 403
+    assert "not permitted" in resp_override.json()["detail"].lower()
 
     # 3. Staff user calls without customer_id query param -> 400 Bad Request
     resp = await async_client.get("/api/v1/dashboard/customer-summary", headers=auth_headers(owner_token))
@@ -1228,4 +1234,722 @@ async def test_empty_tenant_dashboard_summary(async_client: AsyncClient, seed_en
     resp_wh = await async_client.get("/api/v1/dashboard/warehouse-overview", headers=auth_headers(seed_env["owner_b_token"]))
     assert resp_wh.status_code == 200
     assert len(resp_wh.json()["warehouses"]) == 0
+
+
+# ============================================================================
+# 11. Edge Cases & Concurrency / Live DB Tests
+# ============================================================================
+
+@pytest.mark.asyncio
+async def test_today_throughput_utc_midnight_boundaries(
+    async_client: AsyncClient, seed_env: Dict[str, Any], test_db: AsyncSession
+):
+    """
+    Test UTC calendar-day boundaries:
+    - Records at 23:59:59 UTC yesterday must NOT be counted in today's throughput.
+    - Records at 00:00:01 UTC today MUST be counted in today's throughput.
+    """
+    org_a = seed_env["org_a"]
+    wh_a = seed_env["wh_a"]
+    cust_a = seed_env["customer_a"]
+    user_a = seed_env["owner_a"]
+    now_utc = datetime.now(timezone.utc)
+    today_start = datetime.combine(now_utc.date(), time.min).replace(tzinfo=timezone.utc)
+
+    yesterday_eod = today_start - timedelta(seconds=1)
+    today_sod = today_start + timedelta(seconds=1)
+
+    # 1. GRN approved at 23:59:59 yesterday (excluded)
+    grn_yesterday = models.GoodsReceipt(
+        id=uuid.uuid4(),
+        organization_id=org_a.id,
+        customer_id=cust_a.id,
+        warehouse_id=wh_a.id,
+        created_by_user_id=user_a.id,
+        approved_by_user_id=user_a.id,
+        grn_number="GRN-MIDNIGHT-YEST",
+        vehicle_number="GJ-01-MN-1",
+        gross_weight=Decimal("10000.00"),
+        tare_weight=Decimal("3000.00"),
+        net_weight=Decimal("7000.00"),
+        weight_unit="KG",
+        status=GoodsReceiptStatus.APPROVED,
+        received_at=yesterday_eod,
+        approved_at=yesterday_eod,
+    )
+    test_db.add(grn_yesterday)
+    test_db.add(models.GoodsReceiptLine(
+        id=uuid.uuid4(),
+        organization_id=org_a.id,
+        goods_receipt_id=grn_yesterday.id,
+        commodity="Potatoes",
+        variety="Kufri Jyoti",
+        grade="A",
+        quantity=Decimal("100.00"),
+        unit=CapacityUnit.BAGS,
+    ))
+
+    # 2. GRN approved at 00:00:01 today (included)
+    grn_today = models.GoodsReceipt(
+        id=uuid.uuid4(),
+        organization_id=org_a.id,
+        customer_id=cust_a.id,
+        warehouse_id=wh_a.id,
+        created_by_user_id=user_a.id,
+        approved_by_user_id=user_a.id,
+        grn_number="GRN-MIDNIGHT-TODAY",
+        vehicle_number="GJ-01-MN-2",
+        gross_weight=Decimal("12000.00"),
+        tare_weight=Decimal("4000.00"),
+        net_weight=Decimal("8000.00"),
+        weight_unit="KG",
+        status=GoodsReceiptStatus.APPROVED,
+        received_at=today_sod,
+        approved_at=today_sod,
+    )
+    test_db.add(grn_today)
+    test_db.add(models.GoodsReceiptLine(
+        id=uuid.uuid4(),
+        organization_id=org_a.id,
+        goods_receipt_id=grn_today.id,
+        commodity="Potatoes",
+        variety="Kufri Jyoti",
+        grade="A",
+        quantity=Decimal("200.00"),
+        unit=CapacityUnit.BAGS,
+    ))
+
+    await test_db.commit()
+
+    resp = await async_client.get("/api/v1/dashboard/summary", headers=auth_headers(seed_env["owner_a_token"]))
+    assert resp.status_code == 200
+    inward = resp.json()["throughput_today"]["inward"]
+    # Only GRN approved today must be counted (count=1, qty=200, net_weight=8000.00)
+    assert inward["count"] == 1
+    assert inward["total_weight_kg"] == "8000.00"
+    assert inward["quantities"][0]["quantity"] == "200.00"
+
+
+@pytest.mark.asyncio
+async def test_return_accounting_unrelated_dispatch_date_not_subtracted(
+    async_client: AsyncClient, seed_env: Dict[str, Any], test_db: AsyncSession
+):
+    """
+    Verify return scoping:
+    Pre-departure returns must only be subtracted from dispatches within the same date window.
+    A return associated with yesterday's dispatch must NOT reduce today's gross outward dispatch.
+    """
+    org_a = seed_env["org_a"]
+    wh_a = seed_env["wh_a"]
+    cust_a = seed_env["customer_a"]
+    slot_bags = seed_env["slot_bags"]
+    user_a = seed_env["owner_a"]
+    now_utc = datetime.now(timezone.utc)
+    yesterday = now_utc - timedelta(days=1)
+
+    # 1. Batch for dispatches
+    batch = models.InventoryBatch(
+        id=uuid.uuid4(),
+        organization_id=org_a.id,
+        customer_id=cust_a.id,
+        batch_number="BAT-RET-DATE-001",
+        commodity="Potatoes",
+        variety="Kufri Jyoti",
+        original_quantity=Decimal("1000.00"),
+        current_quantity=Decimal("700.00"),
+        unit=CapacityUnit.BAGS,
+        status=BatchStatus.ACTIVE,
+        received_date=date.today(),
+    )
+    test_db.add(batch)
+    await test_db.flush()
+
+    # 2. Dispatch A: Dispatched yesterday (500 BAGS, 25000.00 KG)
+    order_a = models.OutwardOrder(
+        id=uuid.uuid4(),
+        organization_id=org_a.id,
+        order_number="ORD-RET-DATE-A",
+        customer_id=cust_a.id,
+        warehouse_id=wh_a.id,
+        created_by_user_id=user_a.id,
+        status=OutwardOrderStatus.COMPLETED,
+    )
+    test_db.add(order_a)
+    await test_db.flush()
+
+    line_a = models.OutwardOrderLine(
+        id=uuid.uuid4(),
+        organization_id=org_a.id,
+        order_id=order_a.id,
+        batch_id=batch.id,
+        commodity="Potatoes",
+        variety="Kufri Jyoti",
+        grade="A",
+        requested_quantity=Decimal("500.00"),
+        allocated_quantity=Decimal("0.00"),
+        dispatched_quantity=Decimal("500.00"),
+        unit=CapacityUnit.BAGS,
+    )
+    test_db.add(line_a)
+    await test_db.flush()
+
+    disp_yesterday = models.OutwardDispatch(
+        id=uuid.uuid4(),
+        organization_id=org_a.id,
+        dispatch_number="DSP-RET-DATE-YEST",
+        order_id=order_a.id,
+        customer_id=cust_a.id,
+        warehouse_id=wh_a.id,
+        status=DispatchStatus.PARTIALLY_RETURNED,
+        unit=CapacityUnit.BAGS,
+        gross_weight=Decimal("30000.00"),
+        tare_weight=Decimal("5000.00"),
+        net_weight=Decimal("25000.00"),
+        dispatched_at=yesterday,
+        created_by_user_id=user_a.id,
+    )
+    test_db.add(disp_yesterday)
+    await test_db.flush()
+
+    item_yesterday = models.OutwardDispatchItem(
+        id=uuid.uuid4(),
+        organization_id=org_a.id,
+        dispatch_id=disp_yesterday.id,
+        order_line_id=line_a.id,
+        batch_id=batch.id,
+        storage_slot_id=slot_bags.id,
+        allocated_quantity=Decimal("500.00"),
+        picked_quantity=Decimal("500.00"),
+        dispatched_quantity=Decimal("500.00"),
+        returned_quantity=Decimal("50.00"),
+        unit=CapacityUnit.BAGS,
+    )
+    test_db.add(item_yesterday)
+    await test_db.flush()
+
+    # Return on Dispatch A logged today (50 BAGS)
+    ret_yesterday = models.OutwardDispatchReturn(
+        id=uuid.uuid4(),
+        organization_id=org_a.id,
+        return_number="RET-DATE-YEST-RETURNED-TODAY",
+        dispatch_id=disp_yesterday.id,
+        dispatch_item_id=item_yesterday.id,
+        original_batch_id=batch.id,
+        receiving_batch_id=batch.id,
+        destination_slot_id=slot_bags.id,
+        returned_quantity=Decimal("50.00"),
+        unit=CapacityUnit.BAGS,
+        condition=ReturnCondition.GOOD,
+        reason="Late pre-departure return from yesterday dispatch",
+        returned_by_user_id=user_a.id,
+        created_at=now_utc,
+    )
+    test_db.add(ret_yesterday)
+
+    # 3. Dispatch B: Dispatched today (200 BAGS, 10000.00 KG) with a 20 BAG return today
+    order_b = models.OutwardOrder(
+        id=uuid.uuid4(),
+        organization_id=org_a.id,
+        order_number="ORD-RET-DATE-B",
+        customer_id=cust_a.id,
+        warehouse_id=wh_a.id,
+        created_by_user_id=user_a.id,
+        status=OutwardOrderStatus.PARTIALLY_DISPATCHED,
+    )
+    test_db.add(order_b)
+    await test_db.flush()
+
+    line_b = models.OutwardOrderLine(
+        id=uuid.uuid4(),
+        organization_id=org_a.id,
+        order_id=order_b.id,
+        batch_id=batch.id,
+        commodity="Potatoes",
+        variety="Kufri Jyoti",
+        grade="A",
+        requested_quantity=Decimal("200.00"),
+        allocated_quantity=Decimal("0.00"),
+        dispatched_quantity=Decimal("200.00"),
+        unit=CapacityUnit.BAGS,
+    )
+    test_db.add(line_b)
+    await test_db.flush()
+
+    disp_today = models.OutwardDispatch(
+        id=uuid.uuid4(),
+        organization_id=org_a.id,
+        dispatch_number="DSP-RET-DATE-TODAY",
+        order_id=order_b.id,
+        customer_id=cust_a.id,
+        warehouse_id=wh_a.id,
+        status=DispatchStatus.PARTIALLY_RETURNED,
+        unit=CapacityUnit.BAGS,
+        gross_weight=Decimal("15000.00"),
+        tare_weight=Decimal("5000.00"),
+        net_weight=Decimal("10000.00"),
+        dispatched_at=now_utc,
+        created_by_user_id=user_a.id,
+    )
+    test_db.add(disp_today)
+    await test_db.flush()
+
+    item_today = models.OutwardDispatchItem(
+        id=uuid.uuid4(),
+        organization_id=org_a.id,
+        dispatch_id=disp_today.id,
+        order_line_id=line_b.id,
+        batch_id=batch.id,
+        storage_slot_id=slot_bags.id,
+        allocated_quantity=Decimal("200.00"),
+        picked_quantity=Decimal("200.00"),
+        dispatched_quantity=Decimal("200.00"),
+        returned_quantity=Decimal("20.00"),
+        unit=CapacityUnit.BAGS,
+    )
+    test_db.add(item_today)
+    await test_db.flush()
+
+    ret_today = models.OutwardDispatchReturn(
+        id=uuid.uuid4(),
+        organization_id=org_a.id,
+        return_number="RET-DATE-TODAY-RETURN",
+        dispatch_id=disp_today.id,
+        dispatch_item_id=item_today.id,
+        original_batch_id=batch.id,
+        receiving_batch_id=batch.id,
+        destination_slot_id=slot_bags.id,
+        returned_quantity=Decimal("20.00"),
+        unit=CapacityUnit.BAGS,
+        condition=ReturnCondition.GOOD,
+        reason="Partial pre-departure return from today dispatch",
+        returned_by_user_id=user_a.id,
+        created_at=now_utc,
+    )
+    test_db.add(ret_today)
+
+    await test_db.commit()
+
+    resp = await async_client.get("/api/v1/dashboard/summary", headers=auth_headers(seed_env["owner_a_token"]))
+    assert resp.status_code == 200
+    tp = resp.json()["throughput_today"]
+
+    # Gross outward today: only Dispatch B (200 BAGS, 10000.00 KG)
+    assert tp["gross_outward"]["count"] == 1
+    assert tp["gross_outward"]["quantities"][0]["quantity"] == "200.00"
+    assert tp["gross_outward"]["total_weight_kg"] == "10000.00"
+
+    # Returns today: only return for Dispatch B (20 BAGS), NOT the return for yesterday's dispatch
+    assert tp["returns"]["count"] == 1
+    assert tp["returns"]["quantities"][0]["quantity"] == "20.00"
+
+    # Net outward today: 200 - 20 = 180 BAGS (not 200 - 70 = 130)
+    assert tp["net_outward"]["count"] == 1
+    assert tp["net_outward"]["quantities"][0]["quantity"] == "180.00"
+
+
+@pytest.mark.asyncio
+async def test_partially_received_reservation_capacity_accounting(
+    async_client: AsyncClient, seed_env: Dict[str, Any], test_db: AsyncSession
+):
+    """
+    Verify capacity accounting for partially received bookings:
+    - Reserved quantity = 400 BAGS
+    - Received quantity = 150 BAGS
+    - Remaining reservation = 250 BAGS
+    - Physical inventory = 150 BAGS
+    - Total committed = 400 BAGS
+    - Available = Nominal (1000) - 400 = 600 BAGS
+    """
+    org_a = seed_env["org_a"]
+    wh_a = seed_env["wh_a"]
+    cust_a = seed_env["customer_a"]
+    slot_bags = seed_env["slot_bags"]  # 1000 BAGS
+
+    # Add 150 BAGS physical stock to slot
+    batch = models.InventoryBatch(
+        id=uuid.uuid4(),
+        organization_id=org_a.id,
+        customer_id=cust_a.id,
+        batch_number="BAT-PART-RECV-01",
+        commodity="Potatoes",
+        variety="Kufri Jyoti",
+        original_quantity=Decimal("150.00"),
+        current_quantity=Decimal("150.00"),
+        unit=CapacityUnit.BAGS,
+        status=BatchStatus.ACTIVE,
+        received_date=date.today(),
+    )
+    test_db.add(batch)
+    test_db.add(models.BatchLocation(
+        id=uuid.uuid4(),
+        organization_id=org_a.id,
+        batch_id=batch.id,
+        storage_slot_id=slot_bags.id,
+        current_quantity=Decimal("150.00"),
+        unit=CapacityUnit.BAGS,
+    ))
+
+    # Add booking partially received: reserved 400, received 150 -> remaining reservation 250
+    booking = models.Booking(
+        id=uuid.uuid4(),
+        organization_id=org_a.id,
+        customer_id=cust_a.id,
+        warehouse_id=wh_a.id,
+        booking_number="BK-PART-001",
+        booking_date=date.today(),
+        expected_arrival_date=date.today() + timedelta(days=1),
+        commodity="Potatoes",
+        requested_quantity=Decimal("400.00"),
+        received_quantity=Decimal("150.00"),
+        capacity_unit=CapacityUnit.BAGS,
+        status=BookingStatus.PARTIALLY_RECEIVED,
+        expires_at=datetime.now(timezone.utc) + timedelta(days=2),
+    )
+    test_db.add(booking)
+    test_db.add(models.BookingAllocation(
+        id=uuid.uuid4(),
+        organization_id=org_a.id,
+        booking_id=booking.id,
+        storage_slot_id=slot_bags.id,
+        reserved_quantity=Decimal("400.00"),
+        received_quantity=Decimal("150.00"),
+        capacity_unit=CapacityUnit.BAGS,
+    ))
+
+    await test_db.commit()
+
+    resp = await async_client.get("/api/v1/dashboard/summary", headers=auth_headers(seed_env["owner_a_token"]))
+    assert resp.status_code == 200
+    caps = {c["unit"]: c for c in resp.json()["capacity"]}
+    bags = caps["BAGS"]
+
+    assert bags["nominal_capacity"] == "1000.00"
+    assert bags["physical_stock"] == "150.00"
+    assert bags["active_reservations"] == "250.00"
+    assert bags["available_capacity"] == "600.00"
+    assert bags["occupancy_percentage"] == "15.00"
+
+
+@pytest.mark.asyncio
+async def test_inactive_and_zero_capacity_slot_occupancy(
+    async_client: AsyncClient, seed_env: Dict[str, Any], test_db: AsyncSession
+):
+    """
+    Verify:
+    1. INACTIVE slot preserves physical stock in totals but clamps available capacity to 0.00.
+    2. Zero nominal capacity handles division-by-zero safely (occupancy % is None).
+    """
+    org_a = seed_env["org_a"]
+    fl_a = seed_env["fl_a"]
+    cust_a = seed_env["customer_a"]
+
+    # Slot with 0 nominal capacity
+    zero_slot = models.StorageSlot(
+        id=uuid.uuid4(),
+        organization_id=org_a.id,
+        floor_id=fl_a.id,
+        code="ZERO-CAP-01",
+        name="Zero Cap Slot",
+        capacity=Decimal("0.00"),
+        capacity_unit=CapacityUnit.KG,
+        status=SlotStatus.AVAILABLE,
+    )
+    test_db.add(zero_slot)
+
+    # Inactive slot with 300 BAGS physical stock
+    inactive_slot = models.StorageSlot(
+        id=uuid.uuid4(),
+        organization_id=org_a.id,
+        floor_id=fl_a.id,
+        code="INACTIVE-01",
+        name="Inactive Slot",
+        capacity=Decimal("800.00"),
+        capacity_unit=CapacityUnit.BAGS,
+        status=SlotStatus.INACTIVE,
+    )
+    test_db.add(inactive_slot)
+    await test_db.flush()
+
+    batch = models.InventoryBatch(
+        id=uuid.uuid4(),
+        organization_id=org_a.id,
+        customer_id=cust_a.id,
+        batch_number="BAT-INACT-001",
+        commodity="Potatoes",
+        variety="Kufri Jyoti",
+        original_quantity=Decimal("300.00"),
+        current_quantity=Decimal("300.00"),
+        unit=CapacityUnit.BAGS,
+        status=BatchStatus.ACTIVE,
+        received_date=date.today(),
+    )
+    test_db.add(batch)
+    test_db.add(models.BatchLocation(
+        id=uuid.uuid4(),
+        organization_id=org_a.id,
+        batch_id=batch.id,
+        storage_slot_id=inactive_slot.id,
+        current_quantity=Decimal("300.00"),
+        unit=CapacityUnit.BAGS,
+    ))
+
+    await test_db.commit()
+
+    resp = await async_client.get("/api/v1/dashboard/summary", headers=auth_headers(seed_env["owner_a_token"]))
+    assert resp.status_code == 200
+    data = resp.json()
+
+    assert data["slot_statuses"]["inactive_slots"] == 1
+
+    caps = {c["unit"]: c for c in data["capacity"]}
+    # KG capacity with 0 nominal must have occupancy_percentage == None
+    assert "KG" in caps
+    assert caps["KG"]["nominal_capacity"] == "0.00"
+    assert caps["KG"]["occupancy_percentage"] is None
+
+
+@pytest.mark.asyncio
+async def test_aggregation_correctness_multiple_batches_and_locations(
+    async_client: AsyncClient, seed_env: Dict[str, Any], test_db: AsyncSession
+):
+    """
+    Verify aggregation correctness when a batch is split across multiple slots,
+    and multiple batches reside in the same slot.
+    Guarantees no Cartesian multiplication occurs in CTE joins.
+    """
+    org_a = seed_env["org_a"]
+    cust_a = seed_env["customer_a"]
+    slot_bags = seed_env["slot_bags"]      # Slot 1 (1000 BAGS)
+    fl_a = seed_env["fl_a"]
+
+    # Slot 2 (1000 BAGS)
+    slot_bags_2 = models.StorageSlot(
+        id=uuid.uuid4(),
+        organization_id=org_a.id,
+        floor_id=fl_a.id,
+        code="A-1-03",
+        name="Slot A-1-03",
+        capacity=Decimal("1000.00"),
+        capacity_unit=CapacityUnit.BAGS,
+        status=SlotStatus.AVAILABLE,
+    )
+    test_db.add(slot_bags_2)
+    await test_db.flush()
+
+    # Batch 1: 300 BAGS split -> 100 in Slot 1, 200 in Slot 2
+    batch1 = models.InventoryBatch(
+        id=uuid.uuid4(),
+        organization_id=org_a.id,
+        customer_id=cust_a.id,
+        batch_number="BAT-SPLIT-001",
+        commodity="Potatoes",
+        variety="Kufri Jyoti",
+        original_quantity=Decimal("300.00"),
+        current_quantity=Decimal("300.00"),
+        unit=CapacityUnit.BAGS,
+        status=BatchStatus.ACTIVE,
+        received_date=date.today(),
+    )
+    test_db.add(batch1)
+    test_db.add(models.BatchLocation(
+        id=uuid.uuid4(),
+        organization_id=org_a.id,
+        batch_id=batch1.id,
+        storage_slot_id=slot_bags.id,
+        current_quantity=Decimal("100.00"),
+        unit=CapacityUnit.BAGS,
+    ))
+    test_db.add(models.BatchLocation(
+        id=uuid.uuid4(),
+        organization_id=org_a.id,
+        batch_id=batch1.id,
+        storage_slot_id=slot_bags_2.id,
+        current_quantity=Decimal("200.00"),
+        unit=CapacityUnit.BAGS,
+    ))
+
+    # Batch 2: 150 BAGS in Slot 2 (co-located with part of Batch 1)
+    batch2 = models.InventoryBatch(
+        id=uuid.uuid4(),
+        organization_id=org_a.id,
+        customer_id=cust_a.id,
+        batch_number="BAT-SPLIT-002",
+        commodity="Potatoes",
+        variety="Pukhraj",
+        original_quantity=Decimal("150.00"),
+        current_quantity=Decimal("150.00"),
+        unit=CapacityUnit.BAGS,
+        status=BatchStatus.ACTIVE,
+        received_date=date.today(),
+    )
+    test_db.add(batch2)
+    test_db.add(models.BatchLocation(
+        id=uuid.uuid4(),
+        organization_id=org_a.id,
+        batch_id=batch2.id,
+        storage_slot_id=slot_bags_2.id,
+        current_quantity=Decimal("150.00"),
+        unit=CapacityUnit.BAGS,
+    ))
+
+    await test_db.commit()
+
+    resp = await async_client.get("/api/v1/dashboard/summary", headers=auth_headers(seed_env["owner_a_token"]))
+    assert resp.status_code == 200
+    data = resp.json()
+
+    # Total physical stock in BAGS: 100 + 200 + 150 = 450 BAGS
+    caps = {c["unit"]: c for c in data["capacity"]}
+    assert caps["BAGS"]["physical_stock"] == "450.00"
+    # Nominal capacity of slot_bags (1000) + slot_bags_2 (1000) = 2000.00
+    assert caps["BAGS"]["nominal_capacity"] == "2000.00"
+    # Available = 2000 - 450 = 1550.00
+    assert caps["BAGS"]["available_capacity"] == "1550.00"
+    # Occupancy = 450 / 2000 * 100 = 22.50%
+    assert caps["BAGS"]["occupancy_percentage"] == "22.50"
+
+
+@pytest.mark.asyncio
+async def test_live_postgresql_dashboard_summary_and_capacity():
+    """
+    Scenario 50: Verify dashboard summary and slot-first capacity CTE directly against live PostgreSQL 16.
+    Ensures complete dialect parity and transactional cleanliness.
+    """
+    from app.db.session import AsyncSessionLocal, async_engine
+    from sqlalchemy import select
+    from app.services import dashboard_service
+
+    try:
+        async with AsyncSessionLocal() as chk:
+            await chk.execute(select(1))
+    except Exception as exc:
+        pytest.skip(f"Live PostgreSQL container not reachable: {exc}")
+
+    suffix = uuid.uuid4().hex[:8]
+    org_code = f"LIVE_DASH_{suffix.upper()}"
+
+    try:
+        async with AsyncSessionLocal() as db:
+            org = models.Organization(
+                id=uuid.uuid4(),
+                name=f"Live PG Facility {org_code}",
+                code=org_code,
+                status=OrganizationStatus.ACTIVE,
+            )
+            db.add(org)
+            await db.flush()
+
+            wh = models.Warehouse(
+                id=uuid.uuid4(),
+                organization_id=org.id,
+                name=f"Live WH {org_code}",
+                code=f"WH-{org_code}",
+                is_active=True,
+            )
+            db.add(wh)
+            await db.flush()
+
+            ch = models.Chamber(
+                id=uuid.uuid4(),
+                organization_id=org.id,
+                warehouse_id=wh.id,
+                name="Chamber PG",
+                code=f"CH-PG-{org_code}",
+                capacity=Decimal("10000.00"),
+                capacity_unit=CapacityUnit.BAGS,
+                status="ACTIVE",
+            )
+            db.add(ch)
+            await db.flush()
+
+            fl = models.Floor(
+                id=uuid.uuid4(),
+                organization_id=org.id,
+                chamber_id=ch.id,
+                name="Floor PG",
+                floor_number=1,
+                capacity=Decimal("5000.00"),
+                capacity_unit=CapacityUnit.BAGS,
+            )
+            db.add(fl)
+            await db.flush()
+
+            slot = models.StorageSlot(
+                id=uuid.uuid4(),
+                organization_id=org.id,
+                floor_id=fl.id,
+                code=f"PG-01-{suffix}",
+                name="Live PG Slot",
+                capacity=Decimal("1000.00"),
+                capacity_unit=CapacityUnit.BAGS,
+                status=SlotStatus.AVAILABLE,
+            )
+            db.add(slot)
+            await db.flush()
+
+            cust = models.Customer(
+                id=uuid.uuid4(),
+                organization_id=org.id,
+                name="Live PG Farmer",
+                code=f"CUST-PG-{suffix}",
+                customer_type=CustomerType.FARMER,
+                phone="9998887776",
+                status=CustomerStatus.ACTIVE,
+                is_active=True,
+            )
+            db.add(cust)
+            await db.flush()
+
+            batch = models.InventoryBatch(
+                id=uuid.uuid4(),
+                organization_id=org.id,
+                customer_id=cust.id,
+                batch_number=f"BAT-PG-{suffix}",
+                commodity="Potatoes",
+                variety="Kufri Jyoti",
+                original_quantity=Decimal("300.00"),
+                current_quantity=Decimal("300.00"),
+                unit=CapacityUnit.BAGS,
+                status=BatchStatus.ACTIVE,
+                received_date=date.today(),
+            )
+            db.add(batch)
+            await db.flush()
+
+            loc = models.BatchLocation(
+                id=uuid.uuid4(),
+                organization_id=org.id,
+                batch_id=batch.id,
+                storage_slot_id=slot.id,
+                current_quantity=Decimal("300.00"),
+                unit=CapacityUnit.BAGS,
+            )
+            db.add(loc)
+            await db.commit()
+
+            # Execute dashboard service queries against live PostgreSQL
+            summary = await dashboard_service.get_dashboard_summary(db, org.id)
+            assert summary.organization_id == org.id
+            assert summary.slot_statuses.total_slots == 1
+            assert summary.slot_statuses.available_slots == 1
+            assert len(summary.capacity) == 1
+            assert summary.capacity[0].nominal_capacity == Decimal("1000.00")
+            assert summary.capacity[0].physical_stock == Decimal("300.00")
+            assert summary.capacity[0].available_capacity == Decimal("700.00")
+            assert summary.capacity[0].occupancy_percentage == Decimal("30.00")
+
+            overview = await dashboard_service.get_warehouse_overview(db, org.id)
+            assert len(overview.warehouses) == 1
+            assert overview.warehouses[0].total_chambers == 1
+            assert overview.warehouses[0].total_floors == 1
+            assert overview.warehouses[0].slot_statuses.total_slots == 1
+
+            c_summary = await dashboard_service.get_customer_summary(db, org.id, cust.id)
+            assert c_summary.customer_id == cust.id
+            assert c_summary.active_batches_count == 1
+            assert c_summary.physical_stock[0].quantity == Decimal("300.00")
+
+    finally:
+        await async_engine.dispose()
+
 

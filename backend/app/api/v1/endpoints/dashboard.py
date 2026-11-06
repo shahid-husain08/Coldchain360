@@ -81,6 +81,11 @@ async def get_customer_summary_endpoint(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Customer user account is not linked to a customer record.",
             )
+        if customer_id and customer_id != current_user.customer_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Customers are not permitted to access data for other customer accounts.",
+            )
         target_customer_id = current_user.customer_id
     else:
         if not customer_id:
