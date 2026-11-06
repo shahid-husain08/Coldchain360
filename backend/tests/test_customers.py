@@ -24,8 +24,24 @@ async def create_tenant_and_user(
     db.add(org)
     await db.flush()
 
+    cust_id = None
+    if role == models.UserRole.CUSTOMER:
+        cust_rec = models.Customer(
+            organization_id=org.id,
+            name=f"Customer {org_code}",
+            code=f"CUST-{org_code}",
+            customer_type=models.CustomerType.FARMER,
+            phone="9876543210",
+            is_active=True,
+            status=models.CustomerStatus.ACTIVE,
+        )
+        db.add(cust_rec)
+        await db.flush()
+        cust_id = cust_rec.id
+
     user = models.User(
         organization_id=org.id,
+        customer_id=cust_id,
         email=user_email,
         password_hash=security.hash_password("Password123!"),
         full_name=f"User {org_code}",

@@ -1,5 +1,17 @@
 from fastapi import APIRouter
-from app.api.v1.endpoints import health, auth, warehouses, chambers, floors, slots, customers, bookings, goods_receipts, inventory
+from app.api.v1.endpoints import (
+    health,
+    auth,
+    warehouses,
+    chambers,
+    floors,
+    slots,
+    customers,
+    bookings,
+    goods_receipts,
+    inventory,
+    outward,
+)
 
 api_router = APIRouter()
 api_router.include_router(health.router, tags=["Health"])
@@ -12,3 +24,6 @@ api_router.include_router(customers.router, prefix="/customers", tags=["Customer
 api_router.include_router(bookings.router, prefix="/bookings", tags=["Bookings"])
 api_router.include_router(goods_receipts.router, prefix="/goods-receipts", tags=["Goods Receipts"])
 api_router.include_router(inventory.router, prefix="/inventory", tags=["Inventory"])
+api_router.include_router(outward.orders_router, prefix="/outward-orders", tags=["Outward Orders"])
+api_router.include_router(outward.dispatches_router, prefix="/dispatches", tags=["Outward Dispatches"])
+api_router.include_router(outward.gate_passes_router, prefix="/gate-passes", tags=["Gate Passes"])

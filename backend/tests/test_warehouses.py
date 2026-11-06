@@ -437,10 +437,23 @@ async def test_rbac_enforcement_for_warehouse_structure(
         models.UserRole.STAFF,
         models.UserRole.CUSTOMER,
     ]
+    cust_rec = models.Customer(
+        organization_id=org.id,
+        name="RBAC Customer",
+        code="CUST-RBAC-WH",
+        customer_type=models.CustomerType.FARMER,
+        phone="9876543210",
+        is_active=True,
+        status=models.CustomerStatus.ACTIVE,
+    )
+    test_db.add(cust_rec)
+    await test_db.flush()
+
     tokens = {}
     for r in roles:
         u = models.User(
             organization_id=org.id,
+            customer_id=cust_rec.id if r == models.UserRole.CUSTOMER else None,
             email=f"{r.value.lower()}@rbac.com",
             password_hash=security.hash_password("Password123!"),
             full_name=f"User {r.value}",

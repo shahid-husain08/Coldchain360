@@ -373,10 +373,22 @@ async def test_rbac_endpoint_access_control(async_client: AsyncClient, test_db: 
     test_db.add(org)
     await test_db.flush()
 
+    cust_rec = models.Customer(
+        organization_id=org.id,
+        name="RBAC Customer",
+        code="CUST-RBAC",
+        customer_type=models.CustomerType.FARMER,
+        phone="9876543210",
+        is_active=True,
+        status=models.CustomerStatus.ACTIVE,
+    )
+    test_db.add(cust_rec)
+    await test_db.flush()
+
     owner = models.User(organization_id=org.id, email="owner@rbac.com", password_hash="h", full_name="Owner", role=models.UserRole.OWNER)
     manager = models.User(organization_id=org.id, email="mgr@rbac.com", password_hash="h", full_name="Mgr", role=models.UserRole.WAREHOUSE_MANAGER)
     staff = models.User(organization_id=org.id, email="staff@rbac.com", password_hash="h", full_name="Staff", role=models.UserRole.STAFF)
-    customer = models.User(organization_id=org.id, email="cust@rbac.com", password_hash="h", full_name="Cust", role=models.UserRole.CUSTOMER)
+    customer = models.User(organization_id=org.id, customer_id=cust_rec.id, email="cust@rbac.com", password_hash="h", full_name="Cust", role=models.UserRole.CUSTOMER)
     test_db.add_all([owner, manager, staff, customer])
     await test_db.commit()
 

@@ -83,3 +83,34 @@ class StockMovementType(str, Enum):
     TRANSFER = "TRANSFER"
     ADJUSTMENT = "ADJUSTMENT"
 
+
+class OutwardOrderStatus(str, Enum):
+    DRAFT = "DRAFT"
+    CONFIRMED = "CONFIRMED"
+    PARTIALLY_DISPATCHED = "PARTIALLY_DISPATCHED"
+    COMPLETED = "COMPLETED"
+    CANCELLED = "CANCELLED"
+
+
+class DispatchStatus(str, Enum):
+    DRAFT = "DRAFT"
+    PICKING = "PICKING"
+    PICKED = "PICKED"
+    DISPATCHED = "DISPATCHED"
+    PARTIALLY_RETURNED = "PARTIALLY_RETURNED"
+    RETURNED_TO_STOCK = "RETURNED_TO_STOCK"
+    CANCELLED = "CANCELLED"
+
+
+class GatePassStatus(str, Enum):
+    ISSUED = "ISSUED"
+    DEPARTED = "DEPARTED"
+    CANCELLED_AT_GATE = "CANCELLED_AT_GATE"
+
+
+class ReturnCondition(str, Enum):
+    GOOD = "GOOD"
+    QUARANTINE = "QUARANTINE"
+    DAMAGED = "DAMAGED"
+
+

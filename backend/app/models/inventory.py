@@ -42,6 +42,11 @@ class InventoryBatch(Base, TimestampMixin):
         nullable=True,
         index=True
     )
+    parent_batch_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        Uuid,
+        nullable=True,
+        index=True
+    )
 
     batch_number: Mapped[str] = mapped_column(String(50), nullable=False, index=True)
     commodity: Mapped[str] = mapped_column(String(100), nullable=False)
@@ -90,6 +95,12 @@ class InventoryBatch(Base, TimestampMixin):
         cascade="all, delete-orphan",
         passive_deletes=True
     )
+    parent_batch: Mapped[Optional["InventoryBatch"]] = relationship(
+        "InventoryBatch",
+        remote_side="[InventoryBatch.id]",
+        foreign_keys=[parent_batch_id],
+        backref="sub_batches"
+    )
 
     __table_args__ = (
         UniqueConstraint("organization_id", "batch_number", name="uq_batches_org_batch_number"),
@@ -105,6 +116,12 @@ class InventoryBatch(Base, TimestampMixin):
             ["goods_receipts.organization_id", "goods_receipts.id"],
             ondelete="RESTRICT",
             name="fk_inventory_batches_org_receipt"
+        ),
+        ForeignKeyConstraint(
+            ["organization_id", "parent_batch_id"],
+            ["inventory_batches.organization_id", "inventory_batches.id"],
+            ondelete="RESTRICT",
+            name="fk_batches_org_parent_batch"
         ),
         CheckConstraint("current_quantity >= 0", name="current_quantity_positive"),
         CheckConstraint("original_quantity > 0", name="original_quantity_positive"),

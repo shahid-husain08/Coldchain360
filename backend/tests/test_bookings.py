@@ -842,6 +842,7 @@ async def test_staff_and_customer_role_permissions(
     # Seed CUSTOMER user
     cust_user = models.User(
         organization_id=data["org"].id,
+        customer_id=data["customer"].id,
         email="portal_cust@rbac.com",
         password_hash=security.hash_password("Password123!"),
         full_name="Customer User",

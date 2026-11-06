@@ -1,6 +1,6 @@
 import uuid
-from typing import List, TYPE_CHECKING
-from sqlalchemy import String, Boolean, Enum, ForeignKey, UniqueConstraint, Uuid
+from typing import List, Optional, TYPE_CHECKING
+from sqlalchemy import String, Boolean, Enum, ForeignKey, ForeignKeyConstraint, CheckConstraint, UniqueConstraint, Uuid
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db.base import Base, TimestampMixin
 from app.models.enums import OrganizationStatus, UserRole
@@ -73,9 +73,20 @@ class User(Base, TimestampMixin):
         nullable=False
     )
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    customer_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        Uuid,
+        nullable=True,
+        index=True
+    )
 
     # Relationships
     organization: Mapped["Organization"] = relationship("Organization", back_populates="users")
+    customer: Mapped[Optional["Customer"]] = relationship(
+        "Customer",
+        foreign_keys=[organization_id, customer_id],
+        primaryjoin="and_(User.organization_id == Customer.organization_id, User.customer_id == Customer.id)",
+        overlaps="organization,users"
+    )
     refresh_sessions: Mapped[List["RefreshSession"]] = relationship(
         "RefreshSession",
         back_populates="user",
@@ -86,6 +97,16 @@ class User(Base, TimestampMixin):
     __table_args__ = (
         UniqueConstraint("organization_id", "email", name="uq_users_organization_email"),
         UniqueConstraint("organization_id", "id", name="uq_users_org_id"),
+        ForeignKeyConstraint(
+            ["organization_id", "customer_id"],
+            ["customers.organization_id", "customers.id"],
+            ondelete="RESTRICT",
+            name="fk_users_org_customer"
+        ),
+        CheckConstraint(
+            "(role != 'CUSTOMER') OR (customer_id IS NOT NULL)",
+            name="chk_users_customer_role_mapping"
+        ),
     )
 
     def __repr__(self) -> str:

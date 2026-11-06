@@ -65,16 +65,6 @@ async def setup_facility(
     )
     db.add(staff_user)
 
-    customer_user = models.User(
-        organization_id=org.id,
-        email=f"cust_{org_code.lower()}@test.com",
-        password_hash=security.hash_password("Password123!"),
-        full_name=f"Customer User {org_code}",
-        role=models.UserRole.CUSTOMER,
-        is_active=True,
-    )
-    db.add(customer_user)
-
     customer = models.Customer(
         organization_id=org.id,
         name=f"Farmer {org_code}",
@@ -85,6 +75,18 @@ async def setup_facility(
         status=models.CustomerStatus.ACTIVE,
     )
     db.add(customer)
+    await db.flush()
+
+    customer_user = models.User(
+        organization_id=org.id,
+        customer_id=customer.id,
+        email=f"cust_{org_code.lower()}@test.com",
+        password_hash=security.hash_password("Password123!"),
+        full_name=f"Customer User {org_code}",
+        role=models.UserRole.CUSTOMER,
+        is_active=True,
+    )
+    db.add(customer_user)
 
     warehouse = models.Warehouse(
         organization_id=org.id,
