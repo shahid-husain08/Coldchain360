@@ -1,6 +1,6 @@
 import uuid
 from typing import List, Optional, TYPE_CHECKING
-from sqlalchemy import String, Boolean, Text, Enum, ForeignKey, Index, UniqueConstraint, Uuid
+from sqlalchemy import String, Boolean, Text, Integer, Enum, ForeignKey, Index, UniqueConstraint, Uuid
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db.base import Base, TimestampMixin
 from app.models.enums import CustomerStatus, CustomerType
@@ -10,6 +10,7 @@ if TYPE_CHECKING:
     from app.models.booking import Booking
     from app.models.goods_receipt import GoodsReceipt
     from app.models.inventory import InventoryBatch
+    from app.models.commercial import CustomerContract, CustomerTariffAssignment
 
 
 class Customer(Base, TimestampMixin):
@@ -45,6 +46,19 @@ class Customer(Base, TimestampMixin):
     pincode: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
     tax_id: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+    # Commercial & GST Tax Profile
+    legal_name: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    trade_name: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    gstin: Mapped[Optional[str]] = mapped_column(String(15), nullable=True, index=True)
+    pan: Mapped[Optional[str]] = mapped_column(String(10), nullable=True, index=True)
+    state_code: Mapped[Optional[str]] = mapped_column(String(2), nullable=True)
+    billing_address: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    billing_contact_name: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    billing_contact_phone: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
+    billing_contact_email: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    credit_period_days: Mapped[int] = mapped_column(Integer, default=15, nullable=False)
+
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     status: Mapped[CustomerStatus] = mapped_column(
         Enum(CustomerStatus, native_enum=False),

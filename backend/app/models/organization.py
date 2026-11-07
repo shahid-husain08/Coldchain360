@@ -1,6 +1,6 @@
 import uuid
 from typing import List, Optional, TYPE_CHECKING
-from sqlalchemy import String, Boolean, Enum, ForeignKey, ForeignKeyConstraint, CheckConstraint, UniqueConstraint, Uuid
+from sqlalchemy import String, Boolean, Text, Enum, ForeignKey, ForeignKeyConstraint, CheckConstraint, UniqueConstraint, Uuid
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db.base import Base, TimestampMixin
 from app.models.enums import OrganizationStatus, UserRole
@@ -9,6 +9,7 @@ if TYPE_CHECKING:
     from app.models.warehouse import Warehouse
     from app.models.customer import Customer
     from app.models.refresh_session import RefreshSession
+    from app.models.commercial import TariffPlan, CustomerContract, CustomerTariffAssignment
 
 
 class Organization(Base, TimestampMixin):
@@ -27,6 +28,21 @@ class Organization(Base, TimestampMixin):
         default=OrganizationStatus.ACTIVE,
         nullable=False
     )
+
+    # Commercial & GST Tax Profile
+    legal_name: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    trade_name: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    gstin: Mapped[Optional[str]] = mapped_column(String(15), nullable=True, index=True)
+    pan: Mapped[Optional[str]] = mapped_column(String(10), nullable=True, index=True)
+    state_code: Mapped[Optional[str]] = mapped_column(String(2), nullable=True)
+    registered_address: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    billing_address: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    bank_name: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    bank_account_number: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
+    bank_ifsc: Mapped[Optional[str]] = mapped_column(String(11), nullable=True)
+    bank_branch: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    billing_contact_email: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    billing_contact_phone: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
 
     # Relationships
     users: Mapped[List["User"]] = relationship(

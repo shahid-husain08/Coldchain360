@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_db
-from app.api.deps import require_roles
+from app.api.deps import get_current_user, require_roles
 from app.models.organization import User
 from app.models.enums import UserRole, CustomerType
 from app.schemas.customer import (
@@ -13,7 +13,11 @@ from app.schemas.customer import (
     CustomerResponse,
     CustomerListResponse,
 )
-from app.services import customer_service
+from app.services import customer_service, commercial_service
+from app.schemas.commercial import (
+    CustomerBillingProfileRead,
+    CustomerBillingProfileUpdate,
+)
 
 router = APIRouter()
 
@@ -113,3 +117,54 @@ async def deactivate_customer_endpoint(
 ):
     """Safely deactivate a customer account."""
     return await customer_service.deactivate_customer(db, id, current_user.organization_id)
+
+
+# ============================================================================
+# Customer Billing Profile Endpoints
+# ============================================================================
+
+@router.get(
+    "/{customer_id}/billing-profile",
+    response_model=CustomerBillingProfileRead,
+    summary="Get Customer Commercial & Tax Profile",
+)
+async def get_customer_billing_profile_endpoint(
+    customer_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Fetch customer commercial billing profile.
+    CUSTOMER role is strictly sandboxed to their own customer ID.
+    Internal roles (OWNER, WAREHOUSE_MANAGER, STAFF) can access any customer in the organization.
+    """
+    return await commercial_service.get_customer_billing_profile(
+        db=db,
+        org_id=current_user.organization_id,
+        customer_id=customer_id,
+        current_user=current_user,
+    )
+
+
+@router.patch(
+    "/{customer_id}/billing-profile",
+    response_model=CustomerBillingProfileRead,
+    summary="Update Customer Commercial & Tax Profile",
+)
+async def update_customer_billing_profile_endpoint(
+    customer_id: uuid.UUID,
+    payload: CustomerBillingProfileUpdate,
+    current_user: User = Depends(WRITE_ROLES),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Update customer commercial billing profile (GSTIN, PAN, State Code, billing address, credit days).
+    Restricted to OWNER and WAREHOUSE_MANAGER.
+    """
+    return await commercial_service.update_customer_billing_profile(
+        db=db,
+        org_id=current_user.organization_id,
+        customer_id=customer_id,
+        data=payload,
+        current_user=current_user,
+    )

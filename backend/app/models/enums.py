@@ -114,3 +114,55 @@ class ReturnCondition(str, Enum):
     DAMAGED = "DAMAGED"
 
 
+class BillingFrequency(str, Enum):
+    DAILY = "DAILY"
+    WEEKLY = "WEEKLY"
+    MONTHLY = "MONTHLY"
+    SEASONAL = "SEASONAL"
+
+
+class ProRataBasis(str, Enum):
+    ACTUAL_DAYS = "ACTUAL_DAYS"
+    FIXED_30 = "FIXED_30"
+
+
+class TariffChargeType(str, Enum):
+    STORAGE = "STORAGE"
+    INWARD_HANDLING = "INWARD_HANDLING"
+    OUTWARD_HANDLING = "OUTWARD_HANDLING"
+    LOADING = "LOADING"
+    UNLOADING = "UNLOADING"
+    WEIGHBRIDGE = "WEIGHBRIDGE"
+    PACKING = "PACKING"
+    RESERVATION_HOLD = "RESERVATION_HOLD"
+    RESTOCKING_FEE = "RESTOCKING_FEE"
+    OTHER = "OTHER"
+
+
+class RateUnit(str, Enum):
+    BAG = "BAG"
+    CRATE = "CRATE"
+    KG = "KG"
+    QUINTAL = "QUINTAL"
+    TONNE = "TONNE"
+    DAY = "DAY"
+    MONTH = "MONTH"
+    SEASON = "SEASON"
+    VEHICLE = "VEHICLE"
+    SLOT = "SLOT"
+    FIXED = "FIXED"
+
+
+class ContractStatus(str, Enum):
+    DRAFT = "DRAFT"
+    ACTIVE = "ACTIVE"
+    EXPIRED = "EXPIRED"
+    TERMINATED = "TERMINATED"
+
+
+class TaxCategory(str, Enum):
+    EXEMPT = "EXEMPT"
+    TAXABLE = "TAXABLE"
+    NIL_RATED = "NIL_RATED"
+    NON_GST = "NON_GST"
+    PENDING_CLASSIFICATION = "PENDING_CLASSIFICATION"
