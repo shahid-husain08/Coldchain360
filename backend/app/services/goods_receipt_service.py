@@ -30,6 +30,7 @@ from app.schemas.goods_receipt import (
     GoodsReceiptLineCreate,
 )
 from app.services.booking_service import lock_storage_slots_deterministic, calculate_slot_available_capacity
+from app.services import billing_event_service
 
 
 # ============================================================================
@@ -777,13 +778,16 @@ async def _execute_grn_approval_transaction(
         db.add(stock_movement)
 
     # ------------------------------------------------------------------------
-    # Step 10: Finalize GRN & Atomic Commit
+    # Step 10: Finalize GRN, Ingest Billable Events & Atomic Commit
     # ------------------------------------------------------------------------
-    receipt.status = GoodsReceiptStatus.APPROVED
-    receipt.approved_by_user_id = user_id
-    receipt.approved_at = now_utc
-
     try:
+        receipt.status = GoodsReceiptStatus.APPROVED
+        receipt.approved_by_user_id = user_id
+        receipt.approved_at = now_utc
+
+        # Transactional commercial event ingestion (INWARD_HANDLING, WEIGHBRIDGE_INWARD)
+        await billing_event_service.record_grn_approved_events(db, receipt, user_id)
+
         await db.commit()
     except Exception:
         await db.rollback()

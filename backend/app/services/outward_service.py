@@ -58,6 +58,7 @@ from app.schemas.outward import (
     GatePassExitRequest,
     GatePassCancelRequest,
 )
+from app.services import billing_event_service
 from app.services.inventory_service import (
     is_deadlock_error,
     lock_storage_slots_deterministic,
@@ -1131,6 +1132,9 @@ async def authorize_dispatch(
             dispatch.dispatched_at = datetime.now(timezone.utc)
             dispatch.dispatched_by_user_id = user_id
 
+            # Transactional commercial event ingestion (OUTWARD_HANDLING, WEIGHBRIDGE_OUTWARD)
+            await billing_event_service.record_dispatch_authorized_events(db, dispatch, user_id)
+
             await db.commit()
             await db.refresh(dispatch)
 
@@ -1261,6 +1265,12 @@ async def return_to_stock(
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail="Vehicle has already departed the facility. Post-departure customer returns must be processed via formal inward return receipt."
+                )
+
+            if gate_pass.status == GatePassStatus.CANCELLED_AT_GATE:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Cannot process return on a cancelled gate pass.",
                 )
 
             # Lock parent OutwardOrder BEFORE any order lines or inventory resources!
@@ -1502,6 +1512,15 @@ async def return_to_stock(
                 db.add(ret_record)
                 await db.flush()
 
+                # Transactional commercial event ingestion (HANDLING_REVERSAL, RESTOCKING_FEE)
+                await billing_event_service.record_dispatch_return_events(
+                    db=db,
+                    dispatch_return=ret_record,
+                    customer_id=dispatch.customer_id,
+                    warehouse_id=dispatch.warehouse_id,
+                    user_id=user_id,
+                )
+
                 # Compensating INWARD StockMovement
                 movement = StockMovement(
                     organization_id=org_id,
@@ -1704,7 +1723,33 @@ async def cancel_gate_pass(
 ) -> GatePassResponse:
     """
     Supervisor action to void gate pass before departure.
+    Preserves strict lock hierarchy: OutwardDispatch -> GatePass.
     """
+    # 1. Non-locking lookup to determine dispatch_id and perform initial validation
+    gp_meta = (await db.execute(
+        select(GatePass.id, GatePass.dispatch_id, GatePass.status)
+        .where(GatePass.id == gate_pass_id, GatePass.organization_id == org_id)
+    )).first()
+
+    if not gp_meta:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Gate pass not found.")
+
+    if gp_meta.status == GatePassStatus.DEPARTED:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot cancel a gate pass after vehicle departure.")
+
+    if gp_meta.status == GatePassStatus.CANCELLED_AT_GATE:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Gate pass is already cancelled.")
+
+    # 2. Acquire locks strictly adhering to the hierarchy: OutwardDispatch -> GatePass
+    dispatch = (await db.execute(
+        select(OutwardDispatch)
+        .where(OutwardDispatch.id == gp_meta.dispatch_id, OutwardDispatch.organization_id == org_id)
+        .with_for_update()
+    )).scalar_one_or_none()
+
+    if not dispatch:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Associated outward dispatch not found.")
+
     gate_pass = (await db.execute(
         select(GatePass)
         .where(GatePass.id == gate_pass_id, GatePass.organization_id == org_id)
@@ -1714,15 +1759,26 @@ async def cancel_gate_pass(
     if not gate_pass:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Gate pass not found.")
 
+    # Re-verify gate pass status under the lock
     if gate_pass.status == GatePassStatus.DEPARTED:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot cancel a gate pass after vehicle departure.")
 
     if gate_pass.status == GatePassStatus.CANCELLED_AT_GATE:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Gate pass is already cancelled.")
 
-    gate_pass.status = GatePassStatus.CANCELLED_AT_GATE
-    gate_pass.cancellation_reason = payload.cancellation_reason
-    await db.commit()
+    try:
+        gate_pass.status = GatePassStatus.CANCELLED_AT_GATE
+        gate_pass.cancellation_reason = payload.cancellation_reason
+        await billing_event_service.record_gate_pass_cancelled_events(
+            db=db,
+            gate_pass=gate_pass,
+            user_id=user_id,
+        )
+        await db.commit()
+    except Exception:
+        await db.rollback()
+        raise
+
     await db.refresh(gate_pass)
     return await get_gate_pass_detail(db, org_id, gate_pass.id)
 

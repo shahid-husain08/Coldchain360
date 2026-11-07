@@ -17,6 +17,7 @@ from app.api.v1.endpoints import (
     tariffs,
     contracts,
     customer_tariff_assignments,
+    billing_events,
 )
 
 api_router = APIRouter()
@@ -37,5 +38,6 @@ api_router.include_router(outward.gate_passes_router, prefix="/gate-passes", tag
 api_router.include_router(tariffs.router, prefix="/tariffs", tags=["Tariff Plans"])
 api_router.include_router(contracts.router, prefix="/contracts", tags=["Customer Contracts"])
 api_router.include_router(customer_tariff_assignments.router, prefix="/customer-tariff-assignments", tags=["Customer Tariff Assignments"])
+api_router.include_router(billing_events.router, prefix="/billing-events", tags=["Billable Events"])
 api_router.include_router(dashboard.router, prefix="/dashboard", tags=["Dashboard"])
 api_router.include_router(reports.router, prefix="/reports", tags=["Reports"])
