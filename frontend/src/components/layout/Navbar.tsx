@@ -7,19 +7,22 @@ import {
   FileBarChart,
   UserCheck,
   Home,
+  LogOut,
+  LogIn,
 } from 'lucide-react';
 import { HealthResponse } from '../../services/api';
-import { useAuth, UserRole } from '../../context/AuthContext';
+import { useAuth } from '../../context/AuthContext';
+import { Badge } from '../common/Badge';
 
 interface NavbarProps {
-  health: HealthResponse | null;
-  loading: boolean;
-  error: string | null;
+  health?: HealthResponse | null;
+  loading?: boolean;
+  error?: string | null;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({ health, loading, error }) => {
   const location = useLocation();
-  const { user, role, switchSimulatedRole } = useAuth();
+  const { user, role, isAuthenticated, logout } = useAuth();
 
   const isReportsActive = location.pathname.startsWith('/reports');
   const isOverviewActive = location.pathname === '/';
@@ -39,7 +42,7 @@ export const Navbar: React.FC<NavbarProps> = ({ health, loading, error }) => {
                   ColdChain<span className="text-emerald-600">360</span>
                 </span>
                 <span className="hidden sm:inline-block ml-2 text-xs font-semibold px-2 py-0.5 rounded bg-slate-100 text-slate-600">
-                  SaaS v0.1.0-MVP
+                  SaaS v0.1.0
                 </span>
               </div>
             </Link>
@@ -71,55 +74,63 @@ export const Navbar: React.FC<NavbarProps> = ({ health, loading, error }) => {
             </nav>
           </div>
 
-          {/* Right Side: Role Switcher & Live API Health */}
+          {/* Right Side: Auth status & Live API Health */}
           <div className="flex items-center space-x-3">
-            {/* Simulated Role Switcher (Development Only) */}
-            {import.meta.env.DEV && (
-              <div className="flex items-center space-x-2 px-2.5 py-1 bg-amber-50/80 border border-amber-200/80 rounded-lg">
-                <UserCheck className="w-3.5 h-3.5 text-amber-600" />
-                <span className="text-[10px] font-bold text-amber-700 bg-amber-100 px-1 py-0.2 rounded hidden sm:inline">
-                  DEV
-                </span>
-                <select
-                  value={role}
-                  onChange={(e) => switchSimulatedRole(e.target.value as UserRole)}
-                  className="text-xs font-medium bg-transparent text-slate-800 focus:outline-none cursor-pointer"
-                  title={`Simulated Dev Role (Active: ${user?.full_name || 'Staff'})`}
+            {isAuthenticated && user ? (
+              <div className="flex items-center gap-2.5">
+                <div className="flex items-center gap-1.5 text-xs text-slate-700 bg-slate-50 px-2.5 py-1 rounded-lg border border-slate-200">
+                  <UserCheck className="h-3.5 w-3.5 text-emerald-600" />
+                  <span className="font-medium truncate max-w-[120px]">{user.full_name}</span>
+                  <Badge variant="neutral" size="sm">
+                    {role || 'USER'}
+                  </Badge>
+                </div>
+                <button
+                  onClick={logout}
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
+                  title="Sign Out"
                 >
-                  <option value="STAFF">STAFF (Auditor / Full View)</option>
-                  <option value="OWNER">OWNER (Tenant Admin)</option>
-                  <option value="WAREHOUSE_MANAGER">WAREHOUSE_MANAGER</option>
-                  <option value="CUSTOMER">CUSTOMER (Masked / Isolated)</option>
-                </select>
+                  <LogOut className="h-4 w-4" />
+                </button>
               </div>
+            ) : (
+              <Link
+                to="/login"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-900 text-white hover:bg-slate-800 transition-colors"
+              >
+                <LogIn className="h-3.5 w-3.5" />
+                <span>Sign In</span>
+              </Link>
             )}
 
             <div className="hidden xl:flex items-center space-x-2 text-xs text-slate-500 font-medium border-l border-slate-200 pl-3">
               <ShieldCheck className="w-4 h-4 text-emerald-600" />
-              <span>Phase 3E: UI Suite</span>
+              <span>Phase 5A</span>
             </div>
 
             {/* Live API Health Pill */}
-            <div className="flex items-center space-x-2 px-3 py-1.5 rounded-full border text-xs font-medium bg-slate-50">
-              <Activity className="w-3.5 h-3.5 text-slate-400" />
-              <span className="text-slate-600 hidden sm:inline">API:</span>
-              {loading ? (
-                <span className="flex items-center space-x-1.5 text-slate-500">
-                  <span className="w-2 h-2 rounded-full bg-slate-400 animate-pulse"></span>
-                  <span>Connecting...</span>
-                </span>
-              ) : health ? (
-                <span className="flex items-center space-x-1.5 text-emerald-700 font-semibold">
-                  <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
-                  <span>Online ({health.environment})</span>
-                </span>
-              ) : (
-                <span className="flex items-center space-x-1.5 text-amber-600 font-medium" title={error || 'Offline'}>
-                  <span className="w-2 h-2 rounded-full bg-amber-500"></span>
-                  <span>Standby</span>
-                </span>
-              )}
-            </div>
+            {health !== undefined && (
+              <div className="flex items-center space-x-2 px-3 py-1.5 rounded-full border text-xs font-medium bg-slate-50">
+                <Activity className="w-3.5 h-3.5 text-slate-400" />
+                <span className="text-slate-600 hidden sm:inline">API:</span>
+                {loading ? (
+                  <span className="flex items-center space-x-1.5 text-slate-500">
+                    <span className="w-2 h-2 rounded-full bg-slate-400 animate-pulse"></span>
+                    <span>Connecting...</span>
+                  </span>
+                ) : health ? (
+                  <span className="flex items-center space-x-1.5 text-emerald-700 font-semibold">
+                    <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
+                    <span>Online ({health.environment})</span>
+                  </span>
+                ) : (
+                  <span className="flex items-center space-x-1.5 text-amber-600 font-medium" title={error || 'Offline'}>
+                    <span className="w-2 h-2 rounded-full bg-amber-500"></span>
+                    <span>Standby</span>
+                  </span>
+                )}
+              </div>
+            )}
           </div>
         </div>
       </div>

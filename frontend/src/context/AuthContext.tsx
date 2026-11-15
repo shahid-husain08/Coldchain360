@@ -1,124 +1,142 @@
-import React, { createContext, useContext, useState } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, ReactNode } from 'react';
+import { UserProfile, LoginCredentials, UserRole } from '../types/auth';
+import { authApi } from '../api/authApi';
+import { setAccessToken, getAccessToken, setOnAuthFailure } from '../api/client';
 
-export type UserRole = 'OWNER' | 'WAREHOUSE_MANAGER' | 'STAFF' | 'CUSTOMER';
+export type { UserRole };
 
-export interface UserProfile {
-  id: string;
-  organization_id: string;
-  email: string;
-  full_name: string;
-  role: UserRole;
-  is_active: boolean;
-}
-
-interface AuthContextType {
+export interface AuthContextType {
   user: UserProfile | null;
-  token: string | null;
-  role: UserRole;
-  isStaff: boolean;
+  isAuthenticated: boolean;
+  isLoading: boolean;
+  error: string | null;
+  role: UserRole | null;
   isCustomer: boolean;
-  setToken: (token: string | null) => void;
-  setUser: (user: UserProfile | null) => void;
-  switchSimulatedRole: (role: UserRole) => void;
+  token: string | null;
+  login: (credentials: LoginCredentials) => Promise<UserProfile>;
+  logout: () => Promise<void>;
+  refreshSession: () => Promise<boolean>;
+  clearError: () => void;
 }
-
-const DEFAULT_STAFF_USER: UserProfile = {
-  id: '00000000-0000-0000-0000-000000000001',
-  organization_id: '00000000-0000-0000-0000-000000000001',
-  email: 'staff@coldchain360.internal',
-  full_name: 'Operational Staff (Simulated)',
-  role: 'STAFF',
-  is_active: true,
-};
-
-const DEFAULT_CUSTOMER_USER: UserProfile = {
-  id: '00000000-0000-0000-0000-000000000002',
-  organization_id: '00000000-0000-0000-0000-000000000001',
-  email: 'customer@coldchain360.internal',
-  full_name: 'AgriCorp Customer (Simulated)',
-  role: 'CUSTOMER',
-  is_active: true,
-};
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
-export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [token, setTokenState] = useState<string | null>(() => {
-    return localStorage.getItem('cc360_auth_token') || null;
-  });
+export interface AuthProviderProps {
+  children: ReactNode;
+}
 
-  const [user, setUserState] = useState<UserProfile | null>(() => {
-    const saved = localStorage.getItem('cc360_auth_user');
-    if (saved) {
+export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
+  const [user, setUser] = useState<UserProfile | null>(null);
+  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const clearError = useCallback(() => setError(null), []);
+
+  /**
+   * Internal session teardown
+   */
+  const handleSessionTermination = useCallback(() => {
+    setAccessToken(null);
+    setUser(null);
+  }, []);
+
+  /**
+   * Session restoration via HttpOnly refresh cookie on application startup
+   */
+  const refreshSession = useCallback(async (): Promise<boolean> => {
+    try {
+      const tokenRes = await authApi.refresh();
+      setAccessToken(tokenRes.access_token);
+      const profile = await authApi.getMe();
+      setUser(profile);
+      return true;
+    } catch {
+      handleSessionTermination();
+      return false;
+    }
+  }, [handleSessionTermination]);
+
+  // Hook API client authentication failure callback to clear in-memory user
+  useEffect(() => {
+    setOnAuthFailure(handleSessionTermination);
+    return () => setOnAuthFailure(null);
+  }, [handleSessionTermination]);
+
+  // Initial startup session check
+  useEffect(() => {
+    let isMounted = true;
+
+    const initializeAuth = async () => {
       try {
-        return JSON.parse(saved);
+        await refreshSession();
       } catch {
-        // fallback
+        // Silently stay unauthenticated on initial mount if no refresh cookie is present
+      } finally {
+        if (isMounted) {
+          setIsLoading(false);
+        }
       }
-    }
-    return DEFAULT_STAFF_USER;
-  });
+    };
 
-  const setToken = (newToken: string | null) => {
-    setTokenState(newToken);
-    if (newToken) {
-      localStorage.setItem('cc360_auth_token', newToken);
-    } else {
-      localStorage.removeItem('cc360_auth_token');
+    initializeAuth();
+
+    return () => {
+      isMounted = false;
+    };
+  }, [refreshSession]);
+
+  /**
+   * User login
+   */
+  const login = useCallback(async (credentials: LoginCredentials): Promise<UserProfile> => {
+    setIsLoading(true);
+    setError(null);
+    try {
+      const tokenRes = await authApi.login(credentials);
+      setAccessToken(tokenRes.access_token);
+      const profile = await authApi.getMe();
+      setUser(profile);
+      return profile;
+    } catch (err: unknown) {
+      handleSessionTermination();
+      const message = err instanceof Error ? err.message : 'Invalid credentials';
+      setError(message);
+      throw err;
+    } finally {
+      setIsLoading(false);
     }
+  }, [handleSessionTermination]);
+
+  /**
+   * User logout
+   */
+  const logout = useCallback(async (): Promise<void> => {
+    setIsLoading(true);
+    try {
+      await authApi.logout();
+    } catch {
+      // Even if the network call fails, we still purge in-memory credentials
+    } finally {
+      handleSessionTermination();
+      setIsLoading(false);
+    }
+  }, [handleSessionTermination]);
+
+  const value: AuthContextType = {
+    user,
+    isAuthenticated: !!user,
+    isLoading,
+    error,
+    role: user?.role ?? null,
+    isCustomer: user?.role === 'CUSTOMER',
+    token: user ? getAccessToken() : null,
+    login,
+    logout,
+    refreshSession,
+    clearError,
   };
 
-  const setUser = (newUser: UserProfile | null) => {
-    setUserState(newUser);
-    if (newUser) {
-      localStorage.setItem('cc360_auth_user', JSON.stringify(newUser));
-    } else {
-      localStorage.removeItem('cc360_auth_user');
-    }
-  };
-
-  const switchSimulatedRole = (newRole: UserRole) => {
-    if (newRole === 'CUSTOMER') {
-      setUser(DEFAULT_CUSTOMER_USER);
-    } else if (newRole === 'OWNER') {
-      setUser({
-        ...DEFAULT_STAFF_USER,
-        role: 'OWNER',
-        full_name: 'Tenant Owner (Simulated)',
-        email: 'owner@coldchain360.internal',
-      });
-    } else if (newRole === 'WAREHOUSE_MANAGER') {
-      setUser({
-        ...DEFAULT_STAFF_USER,
-        role: 'WAREHOUSE_MANAGER',
-        full_name: 'Warehouse Manager (Simulated)',
-        email: 'manager@coldchain360.internal',
-      });
-    } else {
-      setUser(DEFAULT_STAFF_USER);
-    }
-  };
-
-  const role = user?.role || 'STAFF';
-  const isStaff = role === 'OWNER' || role === 'WAREHOUSE_MANAGER' || role === 'STAFF';
-  const isCustomer = role === 'CUSTOMER';
-
-  return (
-    <AuthContext.Provider
-      value={{
-        user,
-        token,
-        role,
-        isStaff,
-        isCustomer,
-        setToken,
-        setUser,
-        switchSimulatedRole,
-      }}
-    >
-      {children}
-    </AuthContext.Provider>
-  );
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 };
 
 export const useAuth = (): AuthContextType => {

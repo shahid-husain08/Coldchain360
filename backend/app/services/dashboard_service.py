@@ -11,7 +11,8 @@ from app.models.customer import Customer
 from app.models.warehouse import Warehouse, Chamber, Floor, StorageSlot
 from app.models.booking import Booking, BookingAllocation
 from app.models.goods_receipt import GoodsReceipt, GoodsReceiptLine
-from app.models.inventory import InventoryBatch, BatchLocation, StockMovement
+from app.models.inventory import InventoryBatch, BatchLocation, StockMovement, PhysicalStockCount
+from app.models.temperature import TemperatureAlert
 from app.models.outward import OutwardOrder, OutwardDispatch, OutwardDispatchItem, OutwardDispatchReturn, GatePass
 from app.models.organization import User
 from app.models.enums import (
@@ -24,6 +25,8 @@ from app.models.enums import (
     OutwardOrderStatus,
     GatePassStatus,
     BatchStatus,
+    PhysicalCountStatus,
+    TemperatureAlertStatus,
 )
 from app.schemas.dashboard import (
     UnitQuantityBreakdown,
@@ -478,6 +481,36 @@ async def get_dashboard_summary(db: AsyncSession, org_id: uuid.UUID) -> Dashboar
         )
     )).scalar_one()
 
+    # Cycle Count queues (Phase 5B.3)
+    pending_stock_counts_cnt = (await db.execute(
+        select(func.count(PhysicalStockCount.id)).where(
+            PhysicalStockCount.organization_id == org_id,
+            PhysicalStockCount.status.in_([PhysicalCountStatus.DRAFT, PhysicalCountStatus.SUBMITTED]),
+        )
+    )).scalar_one()
+
+    approved_stock_counts_cnt = (await db.execute(
+        select(func.count(PhysicalStockCount.id)).where(
+            PhysicalStockCount.organization_id == org_id,
+            PhysicalStockCount.status == PhysicalCountStatus.APPROVED,
+        )
+    )).scalar_one()
+
+    # Temperature Alert queues (Phase 5B.4)
+    open_temp_alerts_cnt = (await db.execute(
+        select(func.count(TemperatureAlert.id)).where(
+            TemperatureAlert.organization_id == org_id,
+            TemperatureAlert.status == TemperatureAlertStatus.OPEN,
+        )
+    )).scalar_one()
+
+    ack_temp_alerts_cnt = (await db.execute(
+        select(func.count(TemperatureAlert.id)).where(
+            TemperatureAlert.organization_id == org_id,
+            TemperatureAlert.status == TemperatureAlertStatus.ACKNOWLEDGED,
+        )
+    )).scalar_one()
+
     operational_queues = OperationalQueues(
         pending_bookings_count=pending_bookings_cnt or 0,
         confirmed_bookings_awaiting_receipt_count=confirmed_bookings_cnt or 0,
@@ -487,6 +520,10 @@ async def get_dashboard_summary(db: AsyncSession, org_id: uuid.UUID) -> Dashboar
         vehicles_at_gate_count=gate_passes_cnt or 0,
         quarantined_batches_count=quarantined_batches_cnt or 0,
         damaged_batches_count=damaged_batches_cnt or 0,
+        pending_stock_counts_count=pending_stock_counts_cnt or 0,
+        approved_stock_counts_count=approved_stock_counts_cnt or 0,
+        open_temperature_alerts_count=open_temp_alerts_cnt or 0,
+        acknowledged_temperature_alerts_count=ack_temp_alerts_cnt or 0,
     )
 
     # 5. Recent Stock Movements (Live Feed: Top 10)

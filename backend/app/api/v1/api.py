@@ -18,6 +18,12 @@ from app.api.v1.endpoints import (
     contracts,
     customer_tariff_assignments,
     billing_events,
+    billing_snapshots,
+    billing_runs,
+    invoices,
+    payments,
+    financial_reports,
+    temperature,
 )
 
 api_router = APIRouter()
@@ -39,5 +45,11 @@ api_router.include_router(tariffs.router, prefix="/tariffs", tags=["Tariff Plans
 api_router.include_router(contracts.router, prefix="/contracts", tags=["Customer Contracts"])
 api_router.include_router(customer_tariff_assignments.router, prefix="/customer-tariff-assignments", tags=["Customer Tariff Assignments"])
 api_router.include_router(billing_events.router, prefix="/billing-events", tags=["Billable Events"])
+api_router.include_router(billing_snapshots.router, prefix="/billing-snapshots", tags=["Daily Storage Snapshots"])
+api_router.include_router(billing_runs.router, prefix="/billing-runs", tags=["Billing Runs"])
+api_router.include_router(invoices.router, prefix="/invoices", tags=["Invoices"])
+api_router.include_router(payments.router, prefix="/payments", tags=["Payments"])
+api_router.include_router(financial_reports.router, prefix="/financial-reports", tags=["Financial Reports"])
+api_router.include_router(temperature.router, prefix="/temperature", tags=["Temperature Monitoring"])
 api_router.include_router(dashboard.router, prefix="/dashboard", tags=["Dashboard"])
 api_router.include_router(reports.router, prefix="/reports", tags=["Reports"])

@@ -32,6 +32,7 @@ from app.schemas.reports import (
     StockLedgerItem,
 )
 from app.services import report_service
+from app.core.rate_limiter import check_export_rate_limit
 
 router = APIRouter()
 
@@ -348,6 +349,7 @@ async def export_current_stock_endpoint(
     min_quantity: Optional[Decimal] = Query(None, ge=0, description="Minimum batch quantity threshold"),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
+    _rate_limit: None = Depends(check_export_rate_limit),
 ):
     """Stream CSV export of physical stock inventory."""
     generator = await report_service.stream_current_stock_csv(
@@ -386,6 +388,7 @@ async def export_warehouse_capacity_endpoint(
     only_available: bool = Query(False, description="Filter slots with positive available capacity"),
     current_user: User = Depends(STAFF_ROLES),
     db: AsyncSession = Depends(get_db),
+    _rate_limit: None = Depends(check_export_rate_limit),
 ):
     """Stream CSV export of warehouse capacity and reservation utilization."""
     generator = await report_service.stream_warehouse_capacity_csv(
@@ -421,6 +424,7 @@ async def export_customer_stock_endpoint(
     warehouse_id: Optional[uuid.UUID] = Query(None, description="Filter by warehouse facility"),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
+    _rate_limit: None = Depends(check_export_rate_limit),
 ):
     """Stream CSV export of customer stock statement."""
     generator = await report_service.stream_customer_stock_csv(
@@ -456,6 +460,7 @@ async def export_inward_history_endpoint(
     commodity: Optional[str] = Query(None, description="Filter by produce commodity name in lines"),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
+    _rate_limit: None = Depends(check_export_rate_limit),
 ):
     """Stream CSV export of inward GRN history."""
     generator = await report_service.stream_inward_history_csv(
@@ -493,6 +498,7 @@ async def export_outward_history_endpoint(
     vehicle_number: Optional[str] = Query(None, description="Filter by transport vehicle number"),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
+    _rate_limit: None = Depends(check_export_rate_limit),
 ):
     """Stream CSV export of outward dispatch history."""
     generator = await report_service.stream_outward_history_csv(
@@ -530,6 +536,7 @@ async def export_booking_history_endpoint(
     only_active_reservations: bool = Query(False, description="Filter for unexpired active reservations"),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
+    _rate_limit: None = Depends(check_export_rate_limit),
 ):
     """Stream CSV export of booking and reservation history."""
     generator = await report_service.stream_booking_history_csv(
@@ -569,6 +576,7 @@ async def export_stock_ledger_endpoint(
     reference_type: Optional[str] = Query(None, description="Filter by source transaction reference type"),
     current_user: User = Depends(STAFF_ROLES),
     db: AsyncSession = Depends(get_db),
+    _rate_limit: None = Depends(check_export_rate_limit),
 ):
     """Stream CSV export of compliance stock movement ledger."""
     generator = await report_service.stream_stock_ledger_csv(
@@ -608,6 +616,7 @@ async def export_batch_ageing_endpoint(
     min_quantity: Optional[Decimal] = Query(None, ge=0, description="Minimum batch quantity threshold"),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
+    _rate_limit: None = Depends(check_export_rate_limit),
 ):
     """Stream CSV export of batch storage ageing analysis."""
     generator = await report_service.stream_batch_ageing_csv(

@@ -41,14 +41,14 @@ class Settings(BaseSettings):
         return []
 
     # Database Configuration
-    POSTGRES_SERVER: str = "localhost"
-    POSTGRES_PORT: int = 5432
+    POSTGRES_SERVER: str = "127.0.0.1"
+    POSTGRES_PORT: int = 5433
     POSTGRES_USER: str = "postgres"
-    POSTGRES_PASSWORD: str = "postgres"
+    POSTGRES_PASSWORD: str = "shahid25"
     POSTGRES_DB: str = "coldchain360_db"
 
-    DATABASE_URL: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/coldchain360_db"
-    DATABASE_URL_SYNC: str = "postgresql://postgres:postgres@localhost:5432/coldchain360_db"
+    DATABASE_URL: str = "postgresql+asyncpg://postgres:shahid25@127.0.0.1:5433/coldchain360_db"
+    DATABASE_URL_SYNC: str = "postgresql+psycopg2://postgres:shahid25@127.0.0.1:5433/coldchain360_db"
 
     # Authentication & Security
     JWT_SECRET_KEY: str = "coldchain360-dev-insecure-secret-key-change-in-production-1234567890"
@@ -61,6 +61,11 @@ class Settings(BaseSettings):
     COOKIE_SAMESITE: str = "lax"
     REFRESH_COOKIE_NAME: str = "cc360_refresh_token"
     REFRESH_COOKIE_PATH: str = "/api/v1/auth"
+
+    # Export & Reporting Security Guardrails (Phase 5A.7)
+    EXPORT_RATE_LIMIT_PER_MINUTE: int = 10
+    MAX_OPERATIONAL_REPORT_DAYS: int = 365
+    MAX_FINANCIAL_STATEMENT_DAYS: int = 730
 
 
 settings = Settings()

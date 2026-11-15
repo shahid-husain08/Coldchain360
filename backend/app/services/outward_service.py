@@ -1245,13 +1245,7 @@ async def return_to_stock(
             if not dispatch:
                 raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Outward dispatch not found.")
 
-            if dispatch.status not in {DispatchStatus.DISPATCHED, DispatchStatus.PARTIALLY_RETURNED}:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=f"Return-to-stock can only be processed for DISPATCHED shipments (current: {dispatch.status.value})."
-                )
-
-            # Lock GatePass
+            # Lock GatePass adhering to lock hierarchy: OutwardDispatch -> GatePass
             gate_pass = (await db.execute(
                 select(GatePass)
                 .where(GatePass.dispatch_id == dispatch.id, GatePass.organization_id == org_id)
@@ -1271,6 +1265,12 @@ async def return_to_stock(
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail="Cannot process return on a cancelled gate pass.",
+                )
+
+            if dispatch.status not in {DispatchStatus.DISPATCHED, DispatchStatus.PARTIALLY_RETURNED}:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Return-to-stock can only be processed for DISPATCHED shipments (current: {dispatch.status.value})."
                 )
 
             # Lock parent OutwardOrder BEFORE any order lines or inventory resources!
@@ -1433,7 +1433,7 @@ async def return_to_stock(
                             original_quantity=ret_qty,
                             current_quantity=ret_qty,
                             unit=orig_batch.unit,
-                            received_date=date.today(),
+                            received_date=orig_batch.received_date,
                             status=target_status
                         )
                         db.add(sub_batch)
@@ -1743,6 +1743,7 @@ async def cancel_gate_pass(
     # 2. Acquire locks strictly adhering to the hierarchy: OutwardDispatch -> GatePass
     dispatch = (await db.execute(
         select(OutwardDispatch)
+        .options(selectinload(OutwardDispatch.items))
         .where(OutwardDispatch.id == gp_meta.dispatch_id, OutwardDispatch.organization_id == org_id)
         .with_for_update()
     )).scalar_one_or_none()
@@ -1767,8 +1768,217 @@ async def cancel_gate_pass(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Gate pass is already cancelled.")
 
     try:
+        # 3. Identify unreturned items requiring restitution to inventory (Scope B / F-02)
+        unreturned_items = [
+            item for item in dispatch.items
+            if (item.dispatched_quantity - item.returned_quantity) > Decimal("0.00")
+        ]
+
+        if unreturned_items:
+            # Verify every unreturned item has a verified originating storage slot
+            for item in unreturned_items:
+                if not item.storage_slot_id:
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail=(
+                            f"Cannot identify verified receiving slot for dispatch item {item.id}; "
+                            f"cancellation rejected. Complete formal return-to-stock first."
+                        )
+                    )
+
+            # Lock parent OutwardOrder and lines adhering to hierarchy: OutwardDispatch -> GatePass -> OutwardOrder -> OutwardOrderLine -> StorageSlot -> BatchLocation -> InventoryBatch
+            parent_order = (await db.execute(
+                select(OutwardOrder)
+                .options(selectinload(OutwardOrder.lines))
+                .where(OutwardOrder.id == dispatch.order_id, OutwardOrder.organization_id == org_id)
+                .with_for_update()
+            )).scalar_one_or_none()
+
+            order_line_ids = sorted(list({item.order_line_id for item in unreturned_items}))
+            order_lines = (await db.execute(
+                select(OutwardOrderLine)
+                .where(OutwardOrderLine.id.in_(order_line_ids), OutwardOrderLine.organization_id == org_id)
+                .order_by(OutwardOrderLine.id.asc())
+                .with_for_update()
+            )).scalars().all()
+            lines_map = {l.id: l for l in order_lines}
+
+            # Lock slots, locations, and batches deterministically
+            distinct_dest_slots = sorted(list(set(item.storage_slot_id for item in unreturned_items)))
+            target_batch_ids = sorted(list(set(item.batch_id for item in unreturned_items)))
+            target_loc_pairs = sorted(
+                list({(item.storage_slot_id, item.batch_id) for item in unreturned_items}),
+                key=lambda x: (x[0], x[1])
+            )
+
+            slots_map = await lock_storage_slots_deterministic(db, org_id, distinct_dest_slots)
+            locs_map = await lock_batch_locations_deterministic(db, org_id, target_loc_pairs)
+            batches_map = await lock_inventory_batches_deterministic(db, org_id, target_batch_ids)
+
+            # Verify destination slots belong to dispatch warehouse and are active
+            for slot_id, slot in slots_map.items():
+                slot_wh_query = (
+                    select(Chamber.warehouse_id)
+                    .join(Floor, Floor.chamber_id == Chamber.id)
+                    .where(Floor.id == slot.floor_id)
+                )
+                slot_wh_id = (await db.execute(slot_wh_query)).scalar_one_or_none()
+                if slot_wh_id != dispatch.warehouse_id:
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail=f"Originating slot '{slot.code}' does not belong to dispatch warehouse."
+                    )
+                if slot.status in {SlotStatus.INACTIVE, SlotStatus.MAINTENANCE}:
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail=f"Originating slot '{slot.code}' is in {slot.status.value} status and cannot receive returned stock."
+                    )
+
+            # Pre-validate capacity units and available capacity for all destination slots (V-01)
+            slot_restitution_totals: Dict[uuid.UUID, Decimal] = {}
+            for item in unreturned_items:
+                ret_qty = item.dispatched_quantity - item.returned_quantity
+                orig_batch = batches_map[item.batch_id]
+                dest_slot = slots_map[item.storage_slot_id]
+
+                # Validate capacity unit compatibility
+                if dest_slot.capacity_unit != item.unit:
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail=(
+                            f"Capacity unit mismatch for originating slot '{dest_slot.code}' "
+                            f"(slot unit: {dest_slot.capacity_unit.value}, item unit: {item.unit.value}). "
+                            f"Cancellation rejected. Process formal return-to-stock first to select a compatible destination slot."
+                        ),
+                    )
+                if dest_slot.capacity_unit != orig_batch.unit:
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail=(
+                            f"Capacity unit mismatch between batch '{orig_batch.batch_number}' and originating slot '{dest_slot.code}' "
+                            f"(slot unit: {dest_slot.capacity_unit.value}, batch unit: {orig_batch.unit.value}). "
+                            f"Cancellation rejected. Process formal return-to-stock first to select a compatible destination slot."
+                        ),
+                    )
+
+                slot_restitution_totals[dest_slot.id] = (
+                    slot_restitution_totals.get(dest_slot.id, Decimal("0.00")) + ret_qty
+                )
+
+            # Verify total restitution quantity per destination slot against unclamped available capacity
+            for slot_id, required_qty in slot_restitution_totals.items():
+                slot = slots_map[slot_id]
+                _, _, avail_cap, is_over, _, _ = await calculate_slot_capacity_accounting(
+                    db, org_id, slot.id, slot.capacity
+                )
+                if is_over or required_qty > avail_cap:
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail=(
+                            f"Originating slot '{slot.code}' lacks available capacity for returned produce "
+                            f"(Available: {avail_cap}, Required: {required_qty}). "
+                            f"Cancellation rejected. Process formal return-to-stock first to select an alternative destination slot."
+                        ),
+                    )
+
+            # Process stock restitution for each unreturned item
+            for item in unreturned_items:
+                ret_qty = item.dispatched_quantity - item.returned_quantity
+                orig_batch = batches_map[item.batch_id]
+                dest_slot = slots_map[item.storage_slot_id]
+
+                # 1. Restore batch physical balance
+                orig_batch.current_quantity += ret_qty
+                if orig_batch.status == BatchStatus.DEPLETED:
+                    orig_batch.status = BatchStatus.ACTIVE
+                    db.add(InventoryBatchStatusLog(
+                        organization_id=org_id,
+                        batch_id=orig_batch.id,
+                        from_status=BatchStatus.DEPLETED.value,
+                        to_status=BatchStatus.ACTIVE.value,
+                        reason=f"Depleted produce lot reactivated to ACTIVE from cancelled gate pass {gate_pass.gate_pass_number}: {payload.cancellation_reason}",
+                        changed_by_user_id=user_id,
+                    ))
+
+                # 2. Restore slot location physical balance
+                loc = locs_map.get((dest_slot.id, orig_batch.id))
+                if loc:
+                    loc.current_quantity += ret_qty
+                else:
+                    loc = BatchLocation(
+                        organization_id=org_id,
+                        batch_id=orig_batch.id,
+                        storage_slot_id=dest_slot.id,
+                        current_quantity=ret_qty,
+                        unit=orig_batch.unit,
+                    )
+                    db.add(loc)
+                    locs_map[(dest_slot.id, orig_batch.id)] = loc
+
+                await db.flush()
+                await assert_batch_balance_invariant(db, org_id, orig_batch.id)
+
+                # 3. Create audit return record
+                return_num = await generate_document_number(db, org_id, "DISPATCH_RETURN", "RET")
+                ret_record = OutwardDispatchReturn(
+                    organization_id=org_id,
+                    return_number=return_num,
+                    dispatch_id=dispatch.id,
+                    dispatch_item_id=item.id,
+                    original_batch_id=orig_batch.id,
+                    receiving_batch_id=orig_batch.id,
+                    destination_slot_id=dest_slot.id,
+                    returned_quantity=ret_qty,
+                    unit=item.unit,
+                    condition=ReturnCondition.GOOD,
+                    reason=f"Gate pass cancellation ({payload.cancellation_reason})",
+                    returned_by_user_id=user_id,
+                )
+                db.add(ret_record)
+
+                # 4. Append compensating INWARD StockMovement
+                movement = StockMovement(
+                    organization_id=org_id,
+                    batch_id=orig_batch.id,
+                    movement_type=StockMovementType.INWARD,
+                    quantity=ret_qty,
+                    unit=item.unit,
+                    source_slot_id=None,
+                    destination_slot_id=dest_slot.id,
+                    reference_type="GATE_PASS_CANCEL",
+                    reference_id=gate_pass.id,
+                    performed_by_user_id=user_id,
+                    remarks=f"Compensating return from cancelled gate pass {gate_pass.gate_pass_number}: {payload.cancellation_reason}",
+                )
+                db.add(movement)
+
+                # 5. Update dispatch item returned quantity
+                item.returned_quantity += ret_qty
+
+                # 6. Update order line fulfillment
+                if item.order_line_id in lines_map:
+                    line = lines_map[item.order_line_id]
+                    line.dispatched_quantity -= ret_qty
+
+            # Re-evaluate parent order status if applicable
+            if parent_order:
+                all_lines_query = select(OutwardOrderLine).where(
+                    OutwardOrderLine.order_id == parent_order.id,
+                    OutwardOrderLine.organization_id == org_id,
+                )
+                all_lines = (await db.execute(all_lines_query)).scalars().all()
+                total_disp = sum(l.dispatched_quantity for l in all_lines)
+                if total_disp <= Decimal("0.00"):
+                    parent_order.status = OutwardOrderStatus.CONFIRMED
+                else:
+                    parent_order.status = OutwardOrderStatus.PARTIALLY_DISPATCHED
+
+        # 4. Transition dispatch and gate pass status
+        dispatch.status = DispatchStatus.RETURNED_TO_STOCK
         gate_pass.status = GatePassStatus.CANCELLED_AT_GATE
         gate_pass.cancellation_reason = payload.cancellation_reason
+
+        # 5. Ingest commercial billing reversal events
         await billing_event_service.record_gate_pass_cancelled_events(
             db=db,
             gate_pass=gate_pass,

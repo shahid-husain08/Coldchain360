@@ -71,6 +71,10 @@ class OperationalQueues(BaseModel):
     vehicles_at_gate_count: int = 0
     quarantined_batches_count: int = 0
     damaged_batches_count: int = 0
+    pending_stock_counts_count: int = 0
+    approved_stock_counts_count: int = 0
+    open_temperature_alerts_count: int = 0
+    acknowledged_temperature_alerts_count: int = 0
 
 
 class RecentStockMovementItem(BaseModel):

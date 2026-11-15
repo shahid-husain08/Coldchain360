@@ -930,8 +930,9 @@ def test_alembic_migration_011_history():
     Verify that migration 011_billing_events_and_runs correctly links to 010_commercial_tariffs_contracts.
     """
     import os, re
-    migration_file = "backend/alembic/versions/2026_03_03_0011-011_billing_events_and_runs.py"
-    assert os.path.exists(migration_file)
+    from pathlib import Path
+    migration_file = Path(__file__).resolve().parent.parent / "alembic" / "versions" / "2026_03_03_0011-011_billing_events_and_runs.py"
+    assert migration_file.exists()
 
     with open(migration_file, "r", encoding="utf-8") as f:
         content = f.read()
@@ -971,8 +972,9 @@ def test_alembic_migration_012_history():
     links to 011_billing_events_and_runs.
     """
     import os, re
-    migration_file = "backend/alembic/versions/2026_03_03_0012-012_billing_event_quantity_integrity.py"
-    assert os.path.exists(migration_file)
+    from pathlib import Path
+    migration_file = Path(__file__).resolve().parent.parent / "alembic" / "versions" / "2026_03_03_0012-012_billing_event_quantity_integrity.py"
+    assert migration_file.exists()
 
     with open(migration_file, "r", encoding="utf-8") as f:
         content = f.read()

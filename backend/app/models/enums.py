@@ -219,3 +219,70 @@ class LedgerReferenceType(str, Enum):
     CREDIT_NOTE = "CREDIT_NOTE"
     DEBIT_NOTE = "DEBIT_NOTE"
     ADJUSTMENT = "ADJUSTMENT"
+
+
+class InvoiceType(str, Enum):
+    TAX_INVOICE = "TAX_INVOICE"
+    CREDIT_NOTE = "CREDIT_NOTE"
+    # DEBIT_NOTE is deferred to Phase 4C.4
+
+
+class InvoiceStatus(str, Enum):
+    ISSUED = "ISSUED"
+    PAID = "PAID"
+    PARTIALLY_PAID = "PARTIALLY_PAID"
+    CANCELLED = "CANCELLED"
+
+
+class InternalAdjustmentStatus(str, Enum):
+    PENDING_CA_RECONCILIATION = "PENDING_CA_RECONCILIATION"
+    RECONCILED = "RECONCILED"
+    WRITTEN_OFF = "WRITTEN_OFF"
+    REJECTED = "REJECTED"
+
+
+class PaymentMode(str, Enum):
+    CASH = "CASH"
+    BANK_TRANSFER = "BANK_TRANSFER"
+    NEFT = "NEFT"
+    RTGS = "RTGS"
+    IMPS = "IMPS"
+    UPI = "UPI"
+    CHEQUE = "CHEQUE"
+    OTHER = "OTHER"
+
+
+class PaymentReceiptStatus(str, Enum):
+    RECORDED = "RECORDED"
+    PARTIALLY_ALLOCATED = "PARTIALLY_ALLOCATED"
+    ALLOCATED = "ALLOCATED"
+    CANCELLED = "CANCELLED"
+
+
+# ============================================================================
+# Phase 5B.4: Warehouse Condition & Temperature Monitoring Enums
+# ============================================================================
+
+class TemperatureUnit(str, Enum):
+    CELSIUS = "CELSIUS"
+    FAHRENHEIT = "FAHRENHEIT"
+
+
+class TemperatureCondition(str, Enum):
+    NORMAL = "NORMAL"
+    BELOW_MINIMUM = "BELOW_MINIMUM"
+    ABOVE_MAXIMUM = "ABOVE_MAXIMUM"
+
+
+class TemperatureAlertStatus(str, Enum):
+    OPEN = "OPEN"
+    ACKNOWLEDGED = "ACKNOWLEDGED"
+    RESOLVED = "RESOLVED"
+
+
+class TemperatureAlertSeverity(str, Enum):
+    WARNING = "WARNING"
+    CRITICAL = "CRITICAL"
+
+
+

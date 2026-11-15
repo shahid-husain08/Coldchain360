@@ -59,3 +59,10 @@ async def async_client(test_db: AsyncSession):
         yield client
 
     app.dependency_overrides.clear()
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def cleanup_db_engine():
+    yield
+    from app.db.session import engine
+    await engine.dispose()

@@ -151,8 +151,8 @@ async def get_customer_billing_profile(
     """
     if current_user.role == UserRole.CUSTOMER and current_user.customer_id != customer_id:
         raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Customers are not permitted to access other customer billing profiles.",
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Customer not found in this organization.",
         )
 
     stmt = select(Customer).where(
@@ -633,6 +633,13 @@ async def get_customer_contract(
     current_user: User,
 ) -> CustomerContract:
     """Fetch contract details by ID with RBAC check."""
+    conditions = [
+        CustomerContract.organization_id == org_id,
+        CustomerContract.id == contract_id,
+    ]
+    if current_user.role == UserRole.CUSTOMER:
+        conditions.append(CustomerContract.customer_id == current_user.customer_id)
+
     stmt = (
         select(CustomerContract)
         .options(
@@ -640,23 +647,13 @@ async def get_customer_contract(
             selectinload(CustomerContract.tariff_plan),
             selectinload(CustomerContract.warehouse),
         )
-        .where(
-            CustomerContract.organization_id == org_id,
-            CustomerContract.id == contract_id,
-        )
+        .where(*conditions)
     )
     contract = (await db.execute(stmt)).scalar_one_or_none()
     if not contract:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Customer contract not found.",
-        )
-
-    # Customer sandboxing
-    if current_user.role == UserRole.CUSTOMER and contract.customer_id != current_user.customer_id:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Customers are not permitted to view contracts of other customer accounts.",
         )
 
     return contract
@@ -1008,6 +1005,13 @@ async def get_customer_tariff_assignment(
     current_user: User,
 ) -> CustomerTariffAssignment:
     """Fetch tariff assignment by ID with customer sandboxing."""
+    where_clauses = [
+        CustomerTariffAssignment.organization_id == org_id,
+        CustomerTariffAssignment.id == assignment_id,
+    ]
+    if current_user.role == UserRole.CUSTOMER:
+        where_clauses.append(CustomerTariffAssignment.customer_id == current_user.customer_id)
+
     stmt = (
         select(CustomerTariffAssignment)
         .options(
@@ -1015,23 +1019,13 @@ async def get_customer_tariff_assignment(
             selectinload(CustomerTariffAssignment.tariff_plan),
             selectinload(CustomerTariffAssignment.warehouse),
         )
-        .where(
-            CustomerTariffAssignment.organization_id == org_id,
-            CustomerTariffAssignment.id == assignment_id,
-        )
+        .where(*where_clauses)
     )
     assignment = (await db.execute(stmt)).scalar_one_or_none()
     if not assignment:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Tariff assignment not found.",
-        )
-
-    # Customer sandboxing
-    if current_user.role == UserRole.CUSTOMER and assignment.customer_id != current_user.customer_id:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Customers are not permitted to view tariff assignments of other customer accounts.",
         )
 
     return assignment

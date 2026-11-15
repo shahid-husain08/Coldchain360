@@ -1953,3 +1953,163 @@ async def test_live_postgresql_dashboard_summary_and_capacity():
         await async_engine.dispose()
 
 
+@pytest.mark.asyncio
+async def test_dashboard_queues_integration_cycle_counts_and_temperature(
+    test_db: AsyncSession, async_client: AsyncClient, seed_env: Dict[str, Any]
+):
+    """
+    Phase 5B.5: Verify OperationalQueues accurately includes:
+    - pending_stock_counts_count (DRAFT / SUBMITTED)
+    - approved_stock_counts_count (APPROVED)
+    - open_temperature_alerts_count (OPEN)
+    - acknowledged_temperature_alerts_count (ACKNOWLEDGED)
+    """
+    from app.models.enums import PhysicalCountStatus, TemperatureAlertStatus, TemperatureAlertSeverity, TemperatureUnit, TemperatureCondition
+
+    org = seed_env["org_a"]
+    wh = seed_env["wh_a"]
+    slot1 = seed_env["slot_bags"]
+    slot2 = seed_env["slot_crates"]
+    user = seed_env["owner_a"]
+
+    # 1. Create produce batch
+    batch = models.InventoryBatch(
+        id=uuid.uuid4(),
+        organization_id=org.id,
+        customer_id=seed_env["customer_a"].id,
+        batch_number="BATCH-DASHQ-01",
+        commodity="Onions",
+        variety="Red",
+        unit=CapacityUnit.BAGS,
+        original_quantity=Decimal("100.00"),
+        current_quantity=Decimal("100.00"),
+        status=BatchStatus.ACTIVE,
+    )
+    test_db.add(batch)
+    await test_db.flush()
+
+    # 2. Create a DRAFT stock count and an APPROVED stock count
+    count_draft = models.PhysicalStockCount(
+        id=uuid.uuid4(),
+        organization_id=org.id,
+        count_number="PSC-DASHQ-01",
+        warehouse_id=wh.id,
+        storage_slot_id=slot1.id,
+        batch_id=batch.id,
+        expected_quantity=Decimal("100.00"),
+        counted_quantity=Decimal("98.00"),
+        variance_quantity=Decimal("-2.00"),
+        unit=CapacityUnit.BAGS,
+        status=PhysicalCountStatus.DRAFT,
+        counted_by_user_id=user.id,
+    )
+    count_approved = models.PhysicalStockCount(
+        id=uuid.uuid4(),
+        organization_id=org.id,
+        count_number="PSC-DASHQ-02",
+        warehouse_id=wh.id,
+        storage_slot_id=slot2.id,
+        batch_id=batch.id,
+        expected_quantity=Decimal("100.00"),
+        counted_quantity=Decimal("95.00"),
+        variance_quantity=Decimal("-5.00"),
+        unit=CapacityUnit.BAGS,
+        status=PhysicalCountStatus.APPROVED,
+        counted_by_user_id=user.id,
+        approved_by_user_id=user.id,
+        approved_at=datetime.now(timezone.utc),
+    )
+    test_db.add_all([count_draft, count_approved])
+    await test_db.flush()
+
+    # 3. Create Monitoring Location, Reading, and Alerts (one OPEN, one ACKNOWLEDGED)
+    mon_loc = models.TemperatureMonitoringLocation(
+        id=uuid.uuid4(),
+        organization_id=org.id,
+        warehouse_id=wh.id,
+        name="Chamber Core Sensor",
+        code="CH-CORE-DASHQ",
+        min_temperature=Decimal("0.00"),
+        max_temperature=Decimal("4.00"),
+        unit=TemperatureUnit.CELSIUS,
+        is_active=True,
+    )
+    test_db.add(mon_loc)
+    await test_db.flush()
+
+    now_utc = datetime.now(timezone.utc)
+    reading1 = models.TemperatureReading(
+        id=uuid.uuid4(),
+        organization_id=org.id,
+        monitoring_location_id=mon_loc.id,
+        warehouse_id=wh.id,
+        temperature=Decimal("6.50"),
+        unit=TemperatureUnit.CELSIUS,
+        condition=TemperatureCondition.ABOVE_MAXIMUM,
+        min_threshold_snapshot=Decimal("0.00"),
+        max_threshold_snapshot=Decimal("4.00"),
+        recorded_at=now_utc,
+        recorded_by_user_id=user.id,
+    )
+    test_db.add(reading1)
+    await test_db.flush()
+
+    alert_open = models.TemperatureAlert(
+        id=uuid.uuid4(),
+        organization_id=org.id,
+        monitoring_location_id=mon_loc.id,
+        warehouse_id=wh.id,
+        condition=TemperatureCondition.ABOVE_MAXIMUM,
+        severity=TemperatureAlertSeverity.WARNING,
+        status=TemperatureAlertStatus.OPEN,
+        initial_reading_id=reading1.id,
+        latest_reading_id=reading1.id,
+        trigger_temperature=Decimal("6.50"),
+        latest_temperature=Decimal("6.50"),
+        min_threshold=Decimal("0.00"),
+        max_threshold=Decimal("4.00"),
+        unit=TemperatureUnit.CELSIUS,
+        occurrences_count=1,
+        triggered_at=now_utc,
+        last_observed_at=now_utc,
+    )
+    alert_ack = models.TemperatureAlert(
+        id=uuid.uuid4(),
+        organization_id=org.id,
+        monitoring_location_id=mon_loc.id,
+        warehouse_id=wh.id,
+        condition=TemperatureCondition.ABOVE_MAXIMUM,
+        severity=TemperatureAlertSeverity.WARNING,
+        status=TemperatureAlertStatus.ACKNOWLEDGED,
+        initial_reading_id=reading1.id,
+        latest_reading_id=reading1.id,
+        trigger_temperature=Decimal("7.00"),
+        latest_temperature=Decimal("7.00"),
+        min_threshold=Decimal("0.00"),
+        max_threshold=Decimal("4.00"),
+        unit=TemperatureUnit.CELSIUS,
+        occurrences_count=2,
+        triggered_at=now_utc,
+        last_observed_at=now_utc,
+        acknowledged_at=now_utc,
+        acknowledged_by_user_id=user.id,
+    )
+    test_db.add_all([alert_open, alert_ack])
+    await test_db.commit()
+
+    # 4. Fetch dashboard summary
+    response = await async_client.get(
+        "/api/v1/dashboard/summary",
+        headers=auth_headers(seed_env["owner_a_token"]),
+    )
+    assert response.status_code == 200
+    res_data = response.json()
+    queues = res_data["operational_queues"]
+
+    assert queues["pending_stock_counts_count"] == 1
+    assert queues["approved_stock_counts_count"] == 1
+    assert queues["open_temperature_alerts_count"] == 1
+    assert queues["acknowledged_temperature_alerts_count"] == 1
+
+
+

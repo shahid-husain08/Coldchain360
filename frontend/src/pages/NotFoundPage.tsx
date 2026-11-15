@@ -1,20 +1,33 @@
 import React from 'react';
+import { FileQuestion, Home } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import { Home } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
+import { Button } from '../components/common';
 
 export const NotFoundPage: React.FC = () => {
+  const { isAuthenticated, role } = useAuth();
+
+  const homePath = !isAuthenticated ? '/login' : role === 'CUSTOMER' ? '/portal' : '/dashboard';
+
   return (
-    <div className="max-w-md mx-auto my-20 p-8 text-center bg-white border border-slate-200 rounded-xl shadow-sm">
-      <h1 className="text-4xl font-extrabold text-slate-900 mb-2 font-mono">404</h1>
-      <p className="text-slate-600 mb-6 text-sm">The page you are looking for does not exist.</p>
-      <Link 
-        to="/" 
-        className="inline-flex items-center px-4 py-2 text-sm font-medium rounded-lg text-white bg-slate-900 hover:bg-slate-800 transition-colors"
-      >
-        <Home className="w-4 h-4 mr-2" />
-        Back to Welcome Page
-      </Link>
+    <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
+      <div className="max-w-md w-full bg-white rounded-2xl shadow-sm border border-slate-200 p-8 text-center">
+        <div className="inline-flex items-center justify-center h-14 w-14 rounded-full bg-slate-100 text-slate-500 mb-4 border border-slate-200">
+          <FileQuestion className="h-7 w-7" />
+        </div>
+        <h2 className="text-xl font-bold text-slate-900">Page Not Found</h2>
+        <p className="mt-2 text-xs sm:text-sm text-slate-500 leading-relaxed">
+          The requested route does not exist or has been relocated within the warehouse management system.
+        </p>
+
+        <div className="mt-6">
+          <Link to={homePath}>
+            <Button variant="primary" size="md" leftIcon={<Home className="h-4 w-4" />} className="w-full">
+              Back to System Home
+            </Button>
+          </Link>
+        </div>
+      </div>
     </div>
   );
 };
-

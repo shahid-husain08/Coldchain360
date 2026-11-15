@@ -375,12 +375,12 @@ async def test_customer_billing_profile_rbac_and_isolation(
     assert res_cust_get.status_code == 200
     assert res_cust_get.json()["trade_name"] == "Kisan Traders"
 
-    # 3. Customer 1 cannot access Customer 2's billing profile (HTTP 403 Forbidden)
+    # 3. Customer 1 cannot access Customer 2's billing profile (SEC-01: HTTP 404 Not Found prevents enumeration)
     res_cross = await async_client.get(
         f"/api/v1/customers/{cust2.id}/billing-profile",
         headers={"Authorization": f"Bearer {cust_token}"},
     )
-    assert res_cross.status_code == 403
+    assert res_cross.status_code == 404
 
     # 4. Customer role cannot modify billing profile (HTTP 403 Forbidden)
     res_cust_upd = await async_client.patch(
@@ -1331,8 +1331,9 @@ async def test_live_postgres_commercial_assignment_concurrency(async_client: Asy
                 organization_id=org.id,
                 name=f"Conc Cust {unique_suffix}",
                 code=f"CCC_{unique_suffix.upper()}",
-                contact_phone="9876543210",
-                status="ACTIVE",
+                customer_type=models.CustomerType.TRADER,
+                phone="9876543210",
+                status=models.CustomerStatus.ACTIVE,
             )
             plan = models.TariffPlan(
                 organization_id=org.id,
