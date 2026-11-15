@@ -58,3 +58,7 @@ Thumbs.db
 # Docker
 .docker/
 
+# Neon & Agent Tooling
+.neon
+.agents/
+skills-lock.json

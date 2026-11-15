@@ -18,6 +18,7 @@ import asyncio
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Dict, List, Optional
+from urllib.parse import urlparse
 
 # Ensure backend directory is in sys.path
 BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -96,19 +97,55 @@ DEMO_USERS_SPEC = [
 ]
 
 
+LOCAL_DATABASE_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "test", "postgres", "db"})
+
+
+def is_local_database_host(raw_url: str) -> bool:
+    """Parse database URL and inspect the hostname to determine if it is a local host."""
+    try:
+        parsed = urlparse(raw_url)
+        hostname = (parsed.hostname or "").strip().lower()
+        return hostname in LOCAL_DATABASE_HOSTS
+    except Exception:
+        return False
+
+
 async def seed_demo_environment():
     """Main idempotent seeding entry point."""
     print("=" * 72)
     print("ColdChain360 — Demo Tenant & Accounts Seeding")
     print("=" * 72)
 
-    # 1. Production Safety Check
-    if settings.ENV.lower() == "production":
-        print("[FATAL] Seeding is blocked: Current environment is set to 'production'!")
+    # 1. Environment Safety Check (Reject production or prod)
+    env_lower = settings.ENV.strip().lower()
+    if env_lower in ("production", "prod"):
+        print("[FATAL] Seeding is blocked: Current environment is set to 'production'/'prod'!")
+        print("        Demo seeding can never be executed in a production environment.")
         sys.exit(1)
 
+    # 2. Remote Database Host Safety Check
+    if not is_local_database_host(settings.DATABASE_URL):
+        try:
+            parsed = urlparse(settings.DATABASE_URL)
+            remote_host = parsed.hostname or "unknown-remote-host"
+        except Exception:
+            remote_host = "unknown-remote-host"
+
+        override_flag = os.getenv("ALLOW_REMOTE_DEMO_SEEDING", "").strip().lower()
+        if override_flag not in ("true", "1", "yes"):
+            print(f"[FATAL] Seeding is blocked: Target database host '{remote_host}' is a remote host.")
+            print("        Remote database seeding is rejected by default to protect cloud data.")
+            print("        If you explicitly intend to seed a dedicated remote portfolio/demo database,")
+            print("        you must deliberately set the environment variable:")
+            print("        ALLOW_REMOTE_DEMO_SEEDING=true")
+            sys.exit(1)
+        else:
+            print(f"[WARN] Remote seeding override detected (ALLOW_REMOTE_DEMO_SEEDING={override_flag}).")
+            print(f"[*] Target Remote Host: {remote_host}")
+
     print(f"[*] Environment : {settings.ENV}")
-    print(f"[*] Target DB   : {settings.DATABASE_URL.split('@')[-1]}")
+    masked_db = settings.DATABASE_URL.split("@")[-1] if "@" in settings.DATABASE_URL else "configured-database"
+    print(f"[*] Target DB   : {masked_db}")
 
     engine = create_async_engine(settings.DATABASE_URL, echo=False)
     async_session = sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
