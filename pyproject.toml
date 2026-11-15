@@ -1,5 +1,20 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "coldchain360"
+version = "0.1.0"
+description = "ColdChain360"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["backend*"]
+exclude = ["frontend*", "node_modules*", ".agents*"]
+
 [tool.pyrefly]
 search-path = ["backend"]
 python-interpreter-path = "backend/.venv/Scripts/python.exe"
 site-package-path = ["backend/.venv/Lib/site-packages"]
+
 
