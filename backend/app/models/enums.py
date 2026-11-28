@@ -2,6 +2,7 @@ from enum import Enum
 
 
 class UserRole(str, Enum):
+    SUPER_ADMIN = "SUPER_ADMIN"
     OWNER = "OWNER"
     WAREHOUSE_MANAGER = "WAREHOUSE_MANAGER"
     STAFF = "STAFF"

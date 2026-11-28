@@ -1,4 +1,5 @@
-from fastapi import APIRouter, Depends, status
+import uuid
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, require_roles
@@ -11,6 +12,8 @@ from app.schemas.commercial import (
 )
 from app.services import commercial_service
 from app.utils.tax import mask_bank_account
+
+SYSTEM_ORG_ID = uuid.UUID('00000000-0000-0000-0000-000000000001')
 
 router = APIRouter()
 
@@ -28,6 +31,11 @@ async def get_org_billing_profile(
     Retrieve commercial tax profile (GSTIN, PAN, State Code, registered address, banking details).
     Accessible to OWNER and WAREHOUSE_MANAGER. Bank account is masked for WAREHOUSE_MANAGER.
     """
+    if current_user.organization_id == SYSTEM_ORG_ID:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="The platform SYSTEM organization cannot be managed as a tenant."
+        )
     org = await commercial_service.get_organization_billing_profile(
         db=db,
         org_id=current_user.organization_id,
@@ -52,6 +60,11 @@ async def update_org_billing_profile(
     Update organization commercial tax and banking profile.
     Restricted to OWNER role only.
     """
+    if current_user.organization_id == SYSTEM_ORG_ID:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="The platform SYSTEM organization cannot be managed as a tenant."
+        )
     return await commercial_service.update_organization_billing_profile(
         db=db,
         org_id=current_user.organization_id,

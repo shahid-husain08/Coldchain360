@@ -19,6 +19,8 @@ import {
   X,
   Snowflake,
   Shield,
+  UserCog,
+  User as UserIcon,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { Badge } from '../common/Badge';
@@ -56,6 +58,13 @@ export const AppLayout: React.FC = () => {
   const navigate = useNavigate();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
+  const administrationNav: NavItem[] = [
+    ...(user?.role === 'SUPER_ADMIN' || user?.role === 'OWNER'
+      ? [{ name: 'User Management', to: '/users', icon: UserCog }]
+      : []),
+    { name: 'My Profile', to: '/profile', icon: UserIcon },
+  ];
+
   const handleLogout = async () => {
     await logout();
     navigate('/login', { replace: true });
@@ -63,8 +72,10 @@ export const AppLayout: React.FC = () => {
 
   const roleBadgeVariant = (role?: string) => {
     switch (role) {
-      case 'OWNER':
+      case 'SUPER_ADMIN':
         return 'danger';
+      case 'OWNER':
+        return 'accent';
       case 'WAREHOUSE_MANAGER':
         return 'warning';
       case 'STAFF':
@@ -127,13 +138,18 @@ export const AppLayout: React.FC = () => {
           {renderNavSection('Warehouse Operations', operationalNav)}
           {renderNavSection('Commercial & Finance', commercialNav)}
           {renderNavSection('Analytics & Audit', analyticsNav)}
+          {renderNavSection('Administration', administrationNav)}
         </div>
 
         {/* User Profile & Sign Out Footer */}
         <div className="pt-4 border-t border-slate-100 px-2">
-          <div className="flex items-center justify-between mb-3">
+          <NavLink
+            to="/profile"
+            className="flex items-center justify-between mb-3 p-1.5 -mx-1.5 rounded-xl hover:bg-slate-50 transition-colors group cursor-pointer"
+            title="View User Profile"
+          >
             <div className="min-w-0 flex-1">
-              <div className="text-xs font-semibold text-slate-900 truncate">
+              <div className="text-xs font-semibold text-slate-900 truncate group-hover:text-emerald-700">
                 {user?.full_name || 'Staff User'}
               </div>
               <div className="text-[11px] text-slate-400 truncate">{user?.email}</div>
@@ -141,7 +157,7 @@ export const AppLayout: React.FC = () => {
             <Badge variant={roleBadgeVariant(user?.role)} size="sm">
               {user?.role?.replace('_', ' ') || 'STAFF'}
             </Badge>
-          </div>
+          </NavLink>
           <button
             onClick={handleLogout}
             className="flex items-center justify-center gap-2 w-full px-3 py-2 text-xs font-medium text-rose-600 hover:text-rose-700 hover:bg-rose-50 rounded-xl transition-colors border border-rose-100"
@@ -185,13 +201,21 @@ export const AppLayout: React.FC = () => {
           {renderNavSection('Warehouse Operations', operationalNav)}
           {renderNavSection('Commercial & Finance', commercialNav)}
           {renderNavSection('Analytics & Audit', analyticsNav)}
+          {renderNavSection('Administration', administrationNav)}
         </div>
 
         <div className="pt-4 border-t border-slate-100 px-2">
-          <div className="mb-3">
-            <div className="text-xs font-semibold text-slate-900">{user?.full_name}</div>
+          <NavLink
+            to="/profile"
+            onClick={() => setMobileMenuOpen(false)}
+            className="block mb-3 p-1.5 -mx-1.5 rounded-xl hover:bg-slate-50 transition-colors group cursor-pointer"
+            title="View User Profile"
+          >
+            <div className="text-xs font-semibold text-slate-900 group-hover:text-emerald-700">
+              {user?.full_name}
+            </div>
             <div className="text-[11px] text-slate-400">{user?.email}</div>
-          </div>
+          </NavLink>
           <button
             onClick={handleLogout}
             className="flex items-center justify-center gap-2 w-full px-3 py-2 text-xs font-medium text-rose-600 hover:bg-rose-50 rounded-xl transition-colors border border-rose-100"

@@ -24,11 +24,13 @@ from app.api.v1.endpoints import (
     payments,
     financial_reports,
     temperature,
+    users,
 )
 
 api_router = APIRouter()
 api_router.include_router(health.router, tags=["Health"])
 api_router.include_router(auth.router, prefix="/auth", tags=["Authentication"])
+api_router.include_router(users.router, prefix="/users", tags=["User Management"])
 api_router.include_router(organization.router, prefix="/organization", tags=["Organization"])
 api_router.include_router(warehouses.router, prefix="/warehouses", tags=["Warehouses"])
 api_router.include_router(chambers.router, prefix="/chambers", tags=["Chambers"])

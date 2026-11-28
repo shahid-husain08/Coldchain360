@@ -3,7 +3,7 @@
  * Strictly aligned with FastAPI schemas in backend/app/schemas/auth.py
  */
 
-export type UserRole = 'OWNER' | 'WAREHOUSE_MANAGER' | 'STAFF' | 'CUSTOMER';
+export type UserRole = 'SUPER_ADMIN' | 'OWNER' | 'WAREHOUSE_MANAGER' | 'STAFF' | 'CUSTOMER';
 
 export interface LoginCredentials {
   email: string;
@@ -19,6 +19,7 @@ export interface TokenResponse {
 
 export interface UserProfile {
   id: string;
+  registration_id?: string;
   organization_id: string;
   email: string;
   full_name: string;

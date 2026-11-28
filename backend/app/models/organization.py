@@ -88,6 +88,12 @@ class User(Base, TimestampMixin):
         default=UserRole.STAFF,
         nullable=False
     )
+    registration_id: Mapped[str] = mapped_column(
+        String(32),
+        unique=True,
+        nullable=False,
+        default=lambda: f"CC360-USR-{uuid.uuid4().hex[:6].upper()}"
+    )
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     customer_id: Mapped[Optional[uuid.UUID]] = mapped_column(
         Uuid,
@@ -122,6 +128,14 @@ class User(Base, TimestampMixin):
         CheckConstraint(
             "(role != 'CUSTOMER') OR (customer_id IS NOT NULL)",
             name="chk_users_customer_role_mapping"
+        ),
+        CheckConstraint(
+            "(role != 'SUPER_ADMIN') OR (organization_id IN ('00000000-0000-0000-0000-000000000001', '00000000000000000000000000000001'))",
+            name="ck_users_super_admin_org"
+        ),
+        CheckConstraint(
+            "(organization_id NOT IN ('00000000-0000-0000-0000-000000000001', '00000000000000000000000000000001')) OR (role = 'SUPER_ADMIN')",
+            name="ck_users_system_org_role"
         ),
     )
 

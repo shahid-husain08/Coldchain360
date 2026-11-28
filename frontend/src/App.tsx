@@ -34,6 +34,8 @@ import { OutwardOrderListPage } from './pages/outward/OutwardOrderListPage';
 import { OutwardOrderDetailPage } from './pages/outward/OutwardOrderDetailPage';
 import { OutwardDispatchDetailPage } from './pages/outward/OutwardDispatchDetailPage';
 import { GatePassDetailPage } from './pages/outward/GatePassDetailPage';
+import { UserManagementPage } from './pages/users/UserManagementPage';
+import { UserProfilePage } from './pages/profile/UserProfilePage';
 
 // Customer Portal Pages (Phase 5A.5 Part 1, Part 2, Part 3, Part 4, Part 5 & Part 6)
 import {
@@ -94,11 +96,11 @@ export const App: React.FC = () => {
             <Route path="/login" element={<LoginPage />} />
             <Route path="/unauthorized" element={<UnauthorizedPage />} />
 
-            {/* Operational Warehouse Layout (Restricted to OWNER, WAREHOUSE_MANAGER, STAFF) */}
+            {/* Operational Warehouse Layout (Restricted to SUPER_ADMIN, OWNER, WAREHOUSE_MANAGER, STAFF) */}
             <Route
               element={
                 <ProtectedRoute>
-                  <RoleGuard allowedRoles={['OWNER', 'WAREHOUSE_MANAGER', 'STAFF']}>
+                  <RoleGuard allowedRoles={['SUPER_ADMIN', 'OWNER', 'WAREHOUSE_MANAGER', 'STAFF']}>
                     <AppLayout />
                   </RoleGuard>
                 </ProtectedRoute>
@@ -123,6 +125,17 @@ export const App: React.FC = () => {
               <Route path="/billing" element={<BillingPage />} />
               <Route path="/invoices" element={<InvoicesPage />} />
               <Route path="/payments" element={<PaymentsPage />} />
+
+              {/* User Profile & Administration */}
+              <Route path="/profile" element={<UserProfilePage />} />
+              <Route
+                path="/users"
+                element={
+                  <RoleGuard allowedRoles={['SUPER_ADMIN', 'OWNER']}>
+                    <UserManagementPage />
+                  </RoleGuard>
+                }
+              />
 
               {/* Preserved Reporting Suite */}
               <Route path="/reports" element={<ReportsLandingPage />} />
